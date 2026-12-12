@@ -2,6 +2,7 @@
 import { spawn, execSync } from "node:child_process";
 import { createHmac } from "node:crypto";
 import http from "node:http";
+import { rmSync, mkdirSync, writeFileSync } from "node:fs";
 import assert from "node:assert/strict";
 
 const SECRET = "test-app-secret", BASE = "http://127.0.0.1:8799";
@@ -16,13 +17,17 @@ const mock = http.createServer((req, res) => {
   });
 }).listen(8798);
 
-execSync("rm -rf .wrangler/e2e && npx wrangler d1 migrations apply whatsapp-crm-lite --local --persist-to .wrangler/e2e", { stdio: "ignore" });
-const admin = execSync("node scripts/create-admin.mjs admin@test.local 'long-test-password' admin").toString();
-execSync(`npx wrangler d1 execute whatsapp-crm-lite --local --persist-to .wrangler/e2e --command "${admin.replace(/"/g, '\\"').replace(/\$/g, "\\$")}"`, { stdio: "ignore" });
+const WIN = process.platform === "win32";
+rmSync(".wrangler/e2e", { recursive: true, force: true });
+execSync("npx wrangler d1 migrations apply whatsapp-crm-lite --local --persist-to .wrangler/e2e", { stdio: "ignore" });
+const admin = execSync("node scripts/create-admin.mjs admin@test.local long-test-password admin").toString();
+execSync(`npx wrangler d1 execute whatsapp-crm-lite --local --persist-to .wrangler/e2e --command "${WIN ? admin.trim() : admin.replace(/"/g, '\\"').replace(/\$/g, "\\$")}"`, { stdio: "ignore" });
 const vars = { META_APP_SECRET: SECRET, WEBHOOK_VERIFY_TOKEN: "vt", ALLOWED_PHONE_NUMBER_IDS: "PN1", ALLOWED_WABA_IDS: "", DEFAULT_TARGET: "ddotsjobs",
   PUBLISH_TARGETS: JSON.stringify([{ id: "ddotsjobs", type: "http", url: "http://127.0.0.1:8798/import", tokenSecret: "DDOTSJOBS_IMPORT_TOKEN" }]), DDOTSJOBS_IMPORT_TOKEN: "mock-token" };
-const dev = spawn("npx", ["wrangler", "dev", "--port", "8799", "--persist-to", ".wrangler/e2e", ...Object.entries(vars).flatMap(([k, v]) => ["--var", `${k}:${v}`])], { stdio: "ignore", detached: true });
-const stop = () => { try { process.kill(-dev.pid); } catch {} mock.close(); };
+mkdirSync(".wrangler/e2e", { recursive: true });
+writeFileSync(".wrangler/e2e/test.env", Object.entries(vars).map(([k, v]) => `${k}=${v}`).join("\n"));
+const dev = spawn("npx", ["wrangler", "dev", "--port", "8799", "--persist-to", ".wrangler/e2e", "--env-file", ".wrangler/e2e/test.env"], { stdio: "ignore", detached: !WIN, shell: WIN });
+const stop = () => { try { WIN ? execSync(`taskkill /pid ${dev.pid} /T /F`, { stdio: "ignore" }) : process.kill(-dev.pid); } catch {} mock.close(); };
 
 try {
   for (let i = 0; i < 60; i++) { try { await fetch(BASE + "/"); break; } catch { await new Promise((r) => setTimeout(r, 500)); } }

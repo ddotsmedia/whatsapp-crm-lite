@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import http from "node:http";
 
 const hooks = []; // connector deliveries received
-const mock = http.createServer((req, res) => { let b = ""; req.on("data", (c) => (b += c)); req.on("end", () => { hooks.push({ headers: req.headers, body: b }); res.end("ok"); }); }).listen(8798);
+const mock = http.createServer((req, res) => { let b = ""; req.on("data", (c) => (b += c)); req.on("end", () => { hooks.push({ url: req.url, headers: req.headers, body: b }); res.end("ok"); }); }).listen(8798);
 
 const SECRET = "test-app-secret", BASE = "http://127.0.0.1:8799";
 rmSync(".e2e", { recursive: true, force: true });
@@ -312,5 +312,43 @@ try {
   const auditCsv = await fetch(BASE + "/api/audit?format=csv", { headers: { cookie: (await (await fetch(BASE + "/api/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: "admin@test.local", password: "long-test-password" }) })).headers.get("set-cookie")).split(";")[0] } });
   assert.ok((await auditCsv.text()).startsWith("time,user,action"), "audit CSV");
   assert.ok((await api("broadcasts")).body.every((b) => "delivered" in b && "read_count" in b && "replied" in b), "broadcast stats");
+
+  // ---- Job post intake (waiting list) ----
+  assert.equal((await agent("jobs")).status, 403, "waiting list is admin-only");
+  assert.deepEqual((await api("jobs")).body.intake_numbers, [], "no intake number by default");
+  await api("settings", "PUT", { job_intake_numbers: "PN2", job_ack_message: "Thanks, your job post is under review." });
+  const jcon = (await api("connectors", "POST", { name: "jobsite", url: "http://127.0.0.1:8798/jobs", events: "job.approved" })).body;
+  assert.ok(jcon.secret, "job connector created");
+  await hook(evt("PN2", [text("wamid.j1", "Accountant required\nCompany: Gulf Traders LLC\nLocation: Dubai\nSalary: AED 5,000 - 6,000\nSend CV to hr@gulftraders.example", { from_user_id: "AE.J1" })], [{ user_id: "AE.J1", profile: { name: "Gulf HR" } }]));
+  await hook(evt("PN2", [{ id: "wamid.j2", timestamp: String(Math.floor(Date.now() / 1000)), type: "image", from_user_id: "AE.J1", image: { id: "MEDIA1", mime_type: "image/jpeg", caption: "Job flyer" } }], [{ user_id: "AE.J1" }]));
+  await hook(evt("PN1", [text("wamid.j3", "Hello sales team", { from_user_id: "AE.J1" })], [{ user_id: "AE.J1" }]));
+  let jl = (await api("jobs")).body;
+  assert.equal(jl.items.length, 1, "follow-up message joins the same job post; other numbers ignored");
+  let jp = jl.items[0];
+  assert.equal(jp.title, "Accountant"); assert.equal(jp.company, "Gulf Traders LLC"); assert.equal(jp.location, "Dubai");
+  assert.equal(jp.salary, "AED 5,000 - 6,000"); assert.equal(jp.email, "hr@gulftraders.example");
+  assert.ok(jp.raw_text.includes("Job flyer") && jp.attachments.length === 1, "image attached to post");
+  const jc = (await api(`contacts/${jp.contact_id}`)).body;
+  assert.ok(jc.messages.some((m) => m.direction === "out" && m.body === "Thanks, your job post is under review."), "thank-you reply (simulated)");
+  assert.equal((await api(`jobs/${jp.id}/request-details`, "POST", {})).status, 400, "details request needs text");
+  assert.equal((await api(`jobs/${jp.id}/request-details`, "POST", { note: "Please send the visa status." })).body.status, "needs_details");
+  assert.equal((await api("jobs?status=needs_details")).body.items.length, 1);
+  await hook(evt("PN2", [text("wamid.j4", "Visa provided by company", { from_user_id: "AE.J1" })], [{ user_id: "AE.J1" }]));
+  jp = (await api("jobs")).body.items[0];
+  assert.ok(jp && jp.raw_text.includes("Visa provided"), "answer moves the post back to waiting");
+  await api(`jobs/${jp.id}`, "PATCH", { title: "Senior Accountant" });
+  assert.equal((await api(`jobs/${jp.id}/approve`, "POST")).body.status, "approved");
+  await api("scheduled/run", "POST");
+  for (let i = 0; i < 20 && !hooks.some((h) => h.url === "/jobs"); i++) await new Promise((r) => setTimeout(r, 250));
+  const jh = hooks.find((h) => h.url === "/jobs" && h.headers["x-crm-event"] === "job.approved");
+  assert.ok(jh, "approved job sent to connector");
+  const jd = JSON.parse(jh.body).data;
+  assert.equal(jd.title, "Senior Accountant"); assert.equal(jd.company, "Gulf Traders LLC");
+  assert.equal(jh.headers["x-crm-signature"], "sha256=" + createHmac("sha256", jcon.secret).update(jh.body).digest("hex"), "signed for the job site");
+  await hook(evt("PN2", [text("wamid.j5", "Driver wanted in Sharjah, call 0501234567", { from_user_id: "AE.J2" })], [{ user_id: "AE.J2" }]));
+  const j2 = (await api("jobs")).body.items[0];
+  assert.equal(j2.title, "Driver"); assert.equal(j2.location, "Sharjah"); assert.equal(j2.apply_phone, "0501234567");
+  assert.equal((await api(`jobs/${j2.id}/reject`, "POST", { note: "duplicate" })).body.status, "rejected");
+  assert.equal((await api("jobs?status=all")).body.counts.rejected, 1);
   console.log("e2e: all checks passed");
 } finally { stop(); }

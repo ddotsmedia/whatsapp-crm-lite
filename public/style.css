@@ -68,3 +68,6 @@ img.att{max-width:100%;border-radius:6px}.row{display:flex;gap:8px;align-items:c
 [class*="st-"] { color: #191919; } .st-new { background: #cce3fd; } .st-confirmed { background: #9dc8f7; } .st-paid { background: #c9f0d9; } .st-shipped { background: #fde7c7; } .st-delivered { background: #0aac23; color: #fff; } .st-cancelled { background: #f6d2d2; }
 mark { background: #fde7a0; border-radius: 3px; }
 a.btn { padding: 6px 12px; border: 1px solid var(--line); border-radius: 8px; text-decoration: none; color: inherit; }
+
+.rawjob { white-space: pre-wrap; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px; max-height: 260px; overflow: auto; }
+.job .att { max-width: 220px; margin-top: 8px; }

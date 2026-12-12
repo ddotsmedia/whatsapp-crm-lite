@@ -4,7 +4,7 @@ import { randomToken, sha256 } from "./crypto.js";
 import { sendToContact } from "./send.js";
 import { customFields } from "./engage.js";
 
-export const EVENTS = ["message.received", "message.sent", "contact.created", "contact.updated"];
+export const EVENTS = ["message.received", "message.sent", "contact.created", "contact.updated", "job.received", "job.approved", "job.rejected"];
 const enc = new TextEncoder();
 
 /** Queues an event for every active connector subscribed to it, then tries delivery in the background. */
@@ -93,7 +93,7 @@ export async function integrationsApi(req: Request, env: Env, user: User, path: 
     if (M === "POST" && !id) {
       let u: URL; try { u = new URL(b.url); } catch { return json({ error: "Invalid URL" }, 400); }
       if (u.protocol !== "https:" && !["localhost", "127.0.0.1"].includes(u.hostname)) return json({ error: "URL must be https (http allowed only for localhost)" }, 400);
-      const events = list(b.events ?? EVENTS.join(",")).filter((e) => EVENTS.includes(e));
+      const events = list(b.events || EVENTS.join(",")).filter((e) => EVENTS.includes(e));
       const secret = randomToken();
       await db.prepare("INSERT INTO connectors (name, url, secret, events) VALUES (?, ?, ?, ?)").bind(String(b.name || u.hostname).slice(0, 80), u.toString(), secret, events.join(",")).run();
       return json({ ok: true, secret }); // shown once; receiver verifies X-CRM-Signature with it

@@ -42,6 +42,8 @@ Built on **NestJS** (Node 22+) with a local SQLite database file. It runs entire
 
 **Round 6 (done):** Team tasks with due dates (per conversation and a Tasks page). A product catalog and orders taken in chat, with status tracking and an optional order summary sent to the customer. Snooze and pin conversations. Starred messages and search inside all messages. An admin audit log with CSV export. QR codes for the click-to-chat link (generated locally). Broadcast delivered / read / replied stats. A live "also viewing" warning when two agents open the same chat.
 
+**Job post intake (for job websites such as ddotsmediajobs.com):** choose one or more WhatsApp numbers as job intake numbers on the **Job waiting list** page. Every message sent to those numbers becomes a job post on the waiting list instead of a normal chat. Follow-up messages within 15 minutes, including images, join the same post. Rule-based extraction fills in the title, company, location, salary, email and phone, and admins can edit those fields. Admins approve, reject, or ask the sender for missing details over WhatsApp. An optional thank-you reply can be sent. Approved posts are sent as signed `job.approved` events to any connector, such as your job website's import endpoint.
+
 **Sending is simulated by default** (`SEND_MODE = "simulate"`). Replies are recorded but never sent to Meta, so nothing is delivered or billed. Set `SEND_MODE = "live"` with a `WHATSAPP_ACCESS_TOKEN` only when you are ready.
 
 ## Run locally

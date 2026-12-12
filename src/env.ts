@@ -11,6 +11,7 @@ export interface Env {
   SEND_MODE?: string;               // "live" sends through Meta; anything else simulates
   MONTHLY_SEND_LIMIT?: string;
   MONTHLY_MARKETING_LIMIT?: string;
+  JOB_INTAKE_NUMBERS?: string;      // phone_number_ids whose messages go to the job waiting list
   [secret: string]: unknown;
 }
 

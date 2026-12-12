@@ -96,7 +96,7 @@ export async function extraApi(req: Request, env: Env, user: User, path: string[
     if (M === "PUT") {
       if (!isAdmin) return json({ error: "forbidden" }, 403);
       const b = ((await req.json().catch(() => ({}))) ?? {}) as Record<string, any>;
-      const allowed = ["away_enabled", "away_message", "hours_start", "hours_end", "work_days", "tz_offset_minutes", "auto_assign", "assign_roles", "csat_enabled", "csat_question", "custom_fields", "sla_minutes"];
+      const allowed = ["away_enabled", "away_message", "hours_start", "hours_end", "work_days", "tz_offset_minutes", "auto_assign", "assign_roles", "csat_enabled", "csat_question", "custom_fields", "sla_minutes", "job_intake_numbers", "job_ack_message"];
       const stmts = allowed.filter((k) => k in b).map((k) => db.prepare("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(k, String(b[k]).slice(0, 1000)));
       if (stmts.length) await db.batch(stmts);
       return json({ ok: true });

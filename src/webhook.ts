@@ -1,3 +1,4 @@
+import { captureJob } from "./jobs.js";
 import { Env, list } from "./env.js";
 import { verifyMetaSignature } from "./crypto.js";
 import { emit } from "./connectors.js";
@@ -119,6 +120,8 @@ async function saveMessage(env: Env, pnid: string, waUser: string, m: any, c: an
   if (await recordCsat(env, contactId, m)) return;
   await autoAssign(env, contactId);
   await emit(env, ctx, "message.received", { contact_id: contactId, wa_message_id: m.id, type: m.type, body });
+  const msgRow = await db.prepare("SELECT id FROM messages WHERE phone_number_id = ? AND wa_message_id = ?").bind(pnid, m.id).first<{ id: number }>();
+  if (await captureJob(env, ctx, pnid, contactId, msgRow?.id ?? null, body, String(m.type ?? "unknown"))) return;
   if (optOut !== null || (await handleFlow(env, contactId, m, body, ctx))) return;
   if (!(await keywordReply(env, contactId, body, ctx))) await maybeAutoReply(env, contactId, ctx);
 }

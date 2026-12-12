@@ -42,8 +42,8 @@ function showLogin() {
 async function loadMe() { me = (await api("me")).body; }
 let page = "home";
 const PAGES = [["home", "🏠", "Home"], ["inbox", "💬", "Inbox"], ["contacts", "👥", "Contacts"], ["pipeline", "🧭", "Pipeline"], ["dashboard", "📊", "Dashboard"], ["reports", "📈", "Reports"],
-  ["broadcasts", "📣", "Broadcasts", true], ["automation", "🤖", "Automation", true], ["tasks", "✅", "Tasks"], ["orders", "🛒", "Orders"], ["search", "🔎", "Search"], ["tools", "🧰", "Tools"], ["audit", "📜", "Audit log", true], ["settings", "⚙️", "Settings", true]];
-function go(name) { page = name; renderNav(); ({ home, inbox, contacts, pipeline, dashboard, reports, broadcasts, automation, tasks, orders, search, tools, audit, settings })[name](); }
+  ["jobs", "📥", "Job waiting list", true], ["broadcasts", "📣", "Broadcasts", true], ["automation", "🤖", "Automation", true], ["tasks", "✅", "Tasks"], ["orders", "🛒", "Orders"], ["search", "🔎", "Search"], ["tools", "🧰", "Tools"], ["audit", "📜", "Audit log", true], ["settings", "⚙️", "Settings", true]];
+function go(name) { page = name; renderNav(); ({ jobs, home, inbox, contacts, pipeline, dashboard, reports, broadcasts, automation, tasks, orders, search, tools, audit, settings })[name](); }
 function renderNav() {
   $("#nav").replaceChildren(...PAGES.filter((p) => !p[3] || me.role === "admin").map(([id, ico, label]) =>
     el("button", { class: page === id ? "on" : "", onclick: () => go(id) }, el("span", { class: "ico" }, ico), el("span", { class: "lbl" }, label), id === "inbox" && lastUnread > 0 ? el("span", { class: "count" }, lastUnread) : null)));
@@ -457,11 +457,11 @@ async function settings() {
       el("p", { class: "muted" }, "Import CSV columns: phone (international, required), name, email, company, stage, tags (separated by ;), opted_in (yes/no), notes."),
       el("input", { type: "file", accept: ".csv,text/csv", onchange: async (e) => { const csv = await e.target.files[0].text(); const r = await send("import/contacts", { csv });
         toast(r.ok ? `Created ${r.body.created}, updated ${r.body.updated}, failed ${r.body.failed}\n${r.body.errors.join("\n")}` : r.body.error); } })),
-    el("div", { class: "card" }, el("h3", {}, "Connectors (outgoing webhooks)"), el("p", { class: "muted" }, "Sends events to other systems, signed with X-CRM-Signature (HMAC-SHA256 of the body). Events: message.received, message.sent, contact.created, contact.updated."),
+    el("div", { class: "card" }, el("h3", {}, "Connectors (outgoing webhooks)"), el("p", { class: "muted" }, "Sends events to other systems, signed with X-CRM-Signature (HMAC-SHA256 of the body). Events: message.received, message.sent, contact.created, contact.updated, job.received, job.approved, job.rejected. To publish approved jobs on your job website, add a connector with the event job.approved."),
       el("table", {}, con.map((c) => el("tr", {}, el("td", {}, c.name), el("td", {}, c.url), el("td", {}, c.events), el("td", {}, `${c.pending} pending, ${c.failed} failed`),
         el("td", {}, el("button", { onclick: async () => { await send(`connectors/${c.id}`, { active: !c.active }, "PATCH"); settings(); } }, c.active ? "Pause" : "Resume"), " ",
           el("button", { onclick: async () => { await send(`connectors/${c.id}/test`); settings(); } }, "Send test"), " ", del_(`connectors/${c.id}`))))),
-      mini([el("input", { name: "name", placeholder: "Name", style: "width:150px" }), el("input", { name: "url", placeholder: "https://example.com/hook", required: true, style: "flex:1" })], "connectors", "Add", (b) => prompt("Signing secret (shown once):", b.secret)),
+      mini([el("input", { name: "name", placeholder: "Name", style: "width:150px" }), el("input", { name: "url", placeholder: "https://example.com/hook", required: true, style: "flex:1" }), el("input", { name: "events", placeholder: "Events (blank = all)", style: "width:200px" })], "connectors", "Add", (b) => prompt("Signing secret (shown once):", b.secret)),
       el("details", {}, el("summary", {}, "Recent deliveries"), el("table", {}, del.map((d) => el("tr", {}, el("td", {}, d.created_at), el("td", {}, d.connector), el("td", {}, d.event), el("td", {}, d.status), el("td", {}, d.attempts), el("td", { class: "muted" }, d.last_error || ""),
         el("td", {}, d.status !== "done" && el("button", { onclick: async () => { await send(`deliveries/${d.id}/retry`); settings(); } }, "Retry"))))))),
     el("div", { class: "card" }, el("h3", {}, "API keys"), el("p", { class: "muted" }, "REST API for other systems: GET/POST /api/v1/contacts, GET/POST /api/v1/contacts/{id}/messages with header Authorization: Bearer <key>."),
@@ -552,4 +552,38 @@ async function audit(user = "", action = "") {
     el("table", {}, el("tr", {}, ["Time", "User", "Action", "Contact", "Detail"].map((h) => el("th", {}, h))),
       rows.map((r) => el("tr", {}, el("td", {}, when(r.created_at)), el("td", {}, r.user_email), el("td", {}, el("span", { class: "pill" }, r.action)),
         el("td", {}, r.contact_id ? el("a", { href: "#", onclick: (e) => { e.preventDefault(); sel = r.contact_id; go("inbox"); } }, r.contact_name || "#" + r.contact_id) : ""), el("td", { class: "muted" }, (r.detail || "").slice(0, 120)))))));
+}
+
+// ---------- Job post waiting list (admin) ----------
+const JOB_TABS = [["pending", "Waiting"], ["needs_details", "Asked for details"], ["approved", "Approved"], ["rejected", "Rejected"]];
+const JOB_FIELDS = [["title", "Job title"], ["company", "Company"], ["location", "Location"], ["salary", "Salary"], ["email", "Apply by email"], ["apply_phone", "Apply by phone"]];
+async function jobs(status = "pending") {
+  const [{ body: d }, { body: st }] = await Promise.all([api("jobs?status=" + status), api("settings")]);
+  const sel_ = new Set(d.intake_numbers);
+  const setup = el("details", { class: "card", open: !d.intake_numbers.length }, el("summary", {}, el("b", {}, "⚙️ Intake number setup"), " ", d.intake_numbers.length ? el("span", { class: "muted" }, "Active on: " + d.intake_numbers.map((n) => me.numbers.find((x) => x.id === n)?.label || n).join(", ")) : el("span", { class: "late" }, "Not set up yet")),
+    el("form", { onsubmit: async (e) => { e.preventDefault(); const f = new FormData(e.target); const ids = [...f.getAll("num"), ...String(f.get("other") || "").split(",").map((x) => x.trim()).filter(Boolean)];
+        const r = await send("settings", { job_intake_numbers: [...new Set(ids)].join(","), job_ack_message: f.get("ack") }, "PUT"); r.ok ? (toast("Saved"), jobs(status)) : alertErr(r); } },
+      el("p", { class: "muted" }, "Every message sent to these WhatsApp numbers is saved here as a job post waiting for review, not as a normal chat. Use a separate number just for job posts. The number must also be listed in ALLOWED_PHONE_NUMBER_IDS."),
+      me.numbers.map((n) => el("label", { class: "row" }, el("input", { type: "checkbox", name: "num", value: n.id, checked: sel_.has(n.id), style: "width:auto" }), `${n.label} (${n.id})`)),
+      el("label", {}, "Other phone number IDs (comma separated)", el("input", { name: "other", value: d.intake_numbers.filter((n) => !me.numbers.some((x) => x.id === n)).join(","), placeholder: "Meta phone number ID of your job intake number" })),
+      el("label", {}, "Automatic thank-you reply (optional, leave blank for none)", el("textarea", { name: "ack", placeholder: "Thanks! Your job post was received and will be reviewed shortly." }, st.job_ack_message || "")),
+      el("button", { class: "primary" }, "Save")));
+  const card = (j) => {
+    const save = (k) => async (e) => { const r = await send(`jobs/${j.id}`, { [k]: e.target.value }, "PATCH"); r.ok ? toast("Saved") : alertErr(r); };
+    const act = async (a, note) => { const r = await send(`jobs/${j.id}/${a}`, { note }); r.ok ? (toast(a === "approve" ? "Approved" : a === "reject" ? "Rejected" : "Request sent" + (r.body.sent?.status === "simulated" ? " (simulated)" : "")), jobs(status)) : alertErr(r); };
+    return el("div", { class: "card job" }, el("div", { class: "row" }, avatar({ name: j.contact_name, phone: j.contact_phone }), el("div", {}, el("b", {}, j.contact_name || "+" + j.contact_phone),
+        el("div", { class: "muted" }, j.contact_phone ? "+" + j.contact_phone : "", " · received ", when(j.created_at), j.reviewed_by ? ` · ${j.status} by ${j.reviewed_by.split("@")[0]}` : "")),
+        el("span", { class: "pill st-" + ({ pending: "new", needs_details: "shipped", approved: "delivered", rejected: "cancelled" })[j.status], style: "margin-left:auto" }, JOB_TABS.find((t) => t[0] === j.status)[1]),
+        el("a", { href: "#", onclick: (e) => { e.preventDefault(); sel = j.contact_id; go("inbox"); } }, "Open chat")),
+      el("div", { class: "grid2" }, el("div", {}, el("label", {}, "Message"), el("div", { class: "rawjob" }, j.raw_text),
+          j.attachments.map((m) => /^image\//.test(m.media_mime) ? el("a", { href: `/api/messages/${m.id}/media`, target: "_blank" }, el("img", { class: "att", src: `/api/messages/${m.id}/media`, alt: "attachment" })) : el("a", { href: `/api/messages/${m.id}/media`, target: "_blank" }, "📎 " + (m.media_filename || m.media_mime))),
+          j.review_note ? el("p", { class: "muted" }, "Note: " + j.review_note) : null),
+        el("div", {}, JOB_FIELDS.map(([k, label]) => el("label", {}, label, el("input", { value: j[k] ?? "", placeholder: k === "title" ? "Required to approve" : "", onchange: save(k) }))))),
+      el("div", { class: "row" }, j.status !== "approved" && el("button", { class: "primary", onclick: () => act("approve") }, "✓ Approve"),
+        j.status !== "rejected" && el("button", { class: "danger", onclick: () => act("reject", prompt("Reason (optional, internal)") ?? "") }, "✕ Reject"),
+        j.status !== "approved" && el("button", { onclick: () => { const n = prompt("Message to the sender (sent on WhatsApp):", "Thanks for your job post. Please also send: company name, location, salary and how to apply."); if (n) act("request-details", n); } }, "❓ Ask for details")));
+  };
+  app.replaceChildren(el("h1", {}, "Job waiting list"), setup,
+    el("div", { class: "tabs row" }, JOB_TABS.map(([k, label]) => el("button", { class: k === status ? "primary" : "", onclick: () => jobs(k) }, `${label} (${d.counts[k] || 0})`))),
+    ...(d.items.length ? d.items.map(card) : [el("div", { class: "card empty" }, el("div", { class: "big" }, "📥"), status === "pending" ? "No job posts waiting. Posts sent to your intake number appear here." : "Nothing here.")]));
 }

@@ -14,7 +14,7 @@ export function createEnv(): Env & { db: SqliteD1 } {
     db, DB: db,
     WEBHOOK_VERIFY_TOKEN: e.WEBHOOK_VERIFY_TOKEN ?? "", META_APP_SECRET: e.META_APP_SECRET ?? "", WHATSAPP_ACCESS_TOKEN: e.WHATSAPP_ACCESS_TOKEN,
     ALLOWED_PHONE_NUMBER_IDS: e.ALLOWED_PHONE_NUMBER_IDS ?? "", ALLOWED_WABA_IDS: e.ALLOWED_WABA_IDS ?? "", NUMBER_LABELS: e.NUMBER_LABELS ?? "",
-    GRAPH_API_VERSION: e.GRAPH_API_VERSION || "v23.0", STAGES: e.STAGES || "new,qualified,customer,lost",
+    GRAPH_API_VERSION: e.GRAPH_API_VERSION || "v23.0", STAGES: e.STAGES || "new,qualified,customer,lost", JOB_INTAKE_NUMBERS: e.JOB_INTAKE_NUMBERS || "",
     SEND_MODE: e.SEND_MODE || "simulate", MONTHLY_SEND_LIMIT: e.MONTHLY_SEND_LIMIT || "1000", MONTHLY_MARKETING_LIMIT: e.MONTHLY_MARKETING_LIMIT || "100",
     ...Object.fromEntries(Object.entries(e).filter(([k]) => /_TOKEN$|_SECRET$/.test(k))),
   } as any;

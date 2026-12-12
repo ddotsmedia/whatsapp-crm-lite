@@ -1,0 +1,11 @@
+node_modules
+dist
+data
+backups
+.e2e
+.wrangler
+.env
+.env.*
+!.env.example
+.git
+test

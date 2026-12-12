@@ -61,6 +61,10 @@ Settings live in `.env` (see `.env.example`). Pipeline stages are set by `STAGES
 
 **Next steps for larger teams (not done yet):** Postgres instead of SQLite, Redis for the job queue and multi-instance WebSockets, and a React front end.
 
+## Deploy on a VPS
+
+See [docs/DEPLOY.md](docs/DEPLOY.md): Docker Compose with Caddy for automatic HTTPS on your domain, plus backups and updates.
+
 ## Connect real WhatsApp (later)
 
 Create a Meta developer app with the WhatsApp product, set `META_APP_SECRET`, `WEBHOOK_VERIFY_TOKEN`, `ALLOWED_PHONE_NUMBER_IDS` (and optionally `WHATSAPP_ACCESS_TOKEN` for media), and point the webhook to `https://<host>/webhook`, subscribed to `messages`. A public HTTPS host is needed for this step.

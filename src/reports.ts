@@ -1,5 +1,5 @@
-import { Env, json, list } from "./env";
-import { User } from "./auth";
+import { Env, json, list } from "./env.js";
+import { User } from "./auth.js";
 
 export async function reportsApi(req: Request, env: Env, user: User, path: string[]): Promise<Response | null> {
   const db = env.DB, [res, sub] = path;

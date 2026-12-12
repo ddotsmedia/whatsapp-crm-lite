@@ -1,9 +1,9 @@
 // Sends a signed fake WhatsApp webhook to a local dev server, so you can test without Meta.
 // Usage: node scripts/send-test-message.mjs "message text" [contact id, e.g. AE.1]
-// Reads META_APP_SECRET and ALLOWED_PHONE_NUMBER_IDS from .dev.vars. URL defaults to http://localhost:8787.
+// Reads META_APP_SECRET and ALLOWED_PHONE_NUMBER_IDS from .env. URL defaults to http://localhost:8787.
 import { createHmac, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
-const vars = Object.fromEntries(readFileSync(".dev.vars", "utf8").split(/\r?\n/).filter((l) => l.includes("=")).map((l) => [l.slice(0, l.indexOf("=")).trim(), l.slice(l.indexOf("=") + 1).trim()]));
+const vars = Object.fromEntries(readFileSync(".env", "utf8").split(/\r?\n/).filter((l) => l.includes("=")).map((l) => [l.slice(0, l.indexOf("=")).trim(), l.slice(l.indexOf("=") + 1).trim()]));
 const [text = "Hi, I would like a price quote for your services", user = "AE.TEST1"] = process.argv.slice(2);
 const pnid = (vars.ALLOWED_PHONE_NUMBER_IDS || "").split(",")[0];
 const body = JSON.stringify({ object: "whatsapp_business_account", entry: [{ id: "WABA", changes: [{ field: "messages", value: {

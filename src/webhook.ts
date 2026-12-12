@@ -1,10 +1,10 @@
-import { Env, list } from "./env";
-import { verifyMetaSignature } from "./crypto";
-import { emit } from "./connectors";
-import { maybeAutoReply } from "./extra";
-import { keywordReply } from "./auto";
-import { autoAssign, recordCsat } from "./engage";
-import { handleFlow } from "./growth";
+import { Env, list } from "./env.js";
+import { verifyMetaSignature } from "./crypto.js";
+import { emit } from "./connectors.js";
+import { maybeAutoReply } from "./extra.js";
+import { keywordReply } from "./auto.js";
+import { autoAssign, recordCsat } from "./engage.js";
+import { handleFlow } from "./growth.js";
 
 const MAX_BODY = 1_000_000;
 

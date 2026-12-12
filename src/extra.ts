@@ -1,7 +1,7 @@
-import { Env, json, list } from "./env";
-import { User } from "./auth";
-import { upsertContact } from "./connectors";
-import { usage, sendToContact } from "./send";
+import { Env, json, list } from "./env.js";
+import { User } from "./auth.js";
+import { upsertContact } from "./connectors.js";
+import { usage, sendToContact } from "./send.js";
 
 const CSV_COLS = ["id", "phone", "name", "email", "company", "stage", "tags", "assigned_to", "opted_in", "opted_out", "notes", "custom_json", "last_message_at", "created_at"];
 const cell = (v: unknown) => { const s = v == null ? "" : String(v); return /^[=+\-@\t\r]/.test(s) ? `"'${s.replace(/"/g, '""')}"` : /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };

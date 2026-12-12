@@ -2,7 +2,9 @@
 
 Standalone, self-hosted WhatsApp CRM built on the official Meta WhatsApp Cloud API. Messages arrive through a signed webhook and become conversations in a shared team inbox.
 
-Runs as a Cloudflare-Workers-style app (D1/SQLite) and can run entirely on your own PC with `wrangler dev`. No Cloudflare account is needed for local use.
+Built on **NestJS** (Node 22+) with a local SQLite database file. It runs entirely on your own PC; no cloud account is needed.
+
+**Stack:** NestJS 12 (Express), SQLite (`node:sqlite`, WAL), scheduled background jobs (`@nestjs/schedule`), live inbox updates over WebSockets (socket.io at `/realtime`), rate limiting (`@nestjs/throttler`), security headers (helmet), Swagger API docs at `/docs`, health check at `/health`.
 
 ## Features
 
@@ -44,15 +46,16 @@ Runs as a Cloudflare-Workers-style app (D1/SQLite) and can run entirely on your 
 
 ```sh
 npm install
-cp .dev.vars.example .dev.vars
-npx wrangler d1 migrations apply whatsapp-crm-lite --local
-node scripts/create-admin.mjs you@example.com a-long-password admin
-npx wrangler d1 execute whatsapp-crm-lite --local --command "<printed SQL>"
-npx wrangler dev                                    # http://localhost:8787
-node scripts/send-test-message.mjs "Hello, I need a quote" AE.1   # fake incoming WhatsApp message
+cp .env.example .env
+npm run build
+npm run create-admin -- you@example.com a-long-password admin   # also creates/migrates data/crm.sqlite
+npm start                                                       # http://localhost:8787  (API docs: /docs)
+node scripts/send-test-message.mjs "Hello, I need a quote" AE.1 # fake incoming WhatsApp message
 ```
 
-Pipeline stages are set by `STAGES` in `wrangler.toml`.
+Settings live in `.env` (see `.env.example`). Pipeline stages are set by `STAGES`. Database migrations run automatically on start (`npm run migrate` runs them by hand).
+
+**Next steps for larger teams (not done yet):** Postgres instead of SQLite, Redis for the job queue and multi-instance WebSockets, and a React front end.
 
 ## Connect real WhatsApp (later)
 

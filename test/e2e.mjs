@@ -1,7 +1,7 @@
-// Local end-to-end check against `wrangler dev` (set DEBUG=1 to see server logs). Run: npm run e2e
+// Local end-to-end check against the NestJS server (set DEBUG=1 to see server logs). Run: npm run e2e
 import { spawn, execSync } from "node:child_process";
 import { createHmac } from "node:crypto";
-import { rmSync, mkdirSync, writeFileSync } from "node:fs";
+import { rmSync } from "node:fs";
 import assert from "node:assert/strict";
 import http from "node:http";
 
@@ -9,16 +9,12 @@ const hooks = []; // connector deliveries received
 const mock = http.createServer((req, res) => { let b = ""; req.on("data", (c) => (b += c)); req.on("end", () => { hooks.push({ headers: req.headers, body: b }); res.end("ok"); }); }).listen(8798);
 
 const SECRET = "test-app-secret", BASE = "http://127.0.0.1:8799";
-const WIN = process.platform === "win32";
-rmSync(".wrangler/e2e", { recursive: true, force: true });
-execSync("npx wrangler d1 migrations apply whatsapp-crm-lite --local --persist-to .wrangler/e2e", { stdio: "ignore" });
-const admin = execSync("node scripts/create-admin.mjs admin@test.local long-test-password admin").toString();
-execSync(`npx wrangler d1 execute whatsapp-crm-lite --local --persist-to .wrangler/e2e --command "${WIN ? admin.trim() : admin.replace(/"/g, '\\"').replace(/\$/g, "\\$")}"`, { stdio: "ignore" });
-const vars = { META_APP_SECRET: SECRET, WEBHOOK_VERIFY_TOKEN: "vt", ALLOWED_PHONE_NUMBER_IDS: "PN1,PN2", NUMBER_LABELS: "PN1:Sales,PN2:Support", ALLOWED_WABA_IDS: "", MONTHLY_MARKETING_LIMIT: "2" };
-mkdirSync(".wrangler/e2e", { recursive: true });
-writeFileSync(".wrangler/e2e/test.env", Object.entries(vars).map(([k, v]) => `${k}=${v}`).join("\n"));
-const dev = spawn("npx", ["wrangler", "dev", "--port", "8799", "--persist-to", ".wrangler/e2e", "--env-file", ".wrangler/e2e/test.env"], { stdio: process.env.DEBUG ? "inherit" : "ignore", detached: !WIN, shell: WIN });
-const stop = () => { try { WIN ? execSync(`taskkill /pid ${dev.pid} /T /F`, { stdio: "ignore" }) : process.kill(-dev.pid); } catch {} mock.close(); };
+rmSync(".e2e", { recursive: true, force: true });
+const vars = { DATABASE_PATH: ".e2e/crm.sqlite", PORT: "8799", META_APP_SECRET: SECRET, WEBHOOK_VERIFY_TOKEN: "vt", ALLOWED_PHONE_NUMBER_IDS: "PN1,PN2", NUMBER_LABELS: "PN1:Sales,PN2:Support", ALLOWED_WABA_IDS: "", MONTHLY_MARKETING_LIMIT: "2", SEND_MODE: "simulate", RATE_LIMIT_PER_MIN: "100000" };
+const env = { ...process.env, ...vars, DOTENV_CONFIG_PATH: ".e2e/none" };
+execSync("node dist/cli.js create-admin admin@test.local long-test-password admin", { env, stdio: "ignore" });
+const dev = spawn(process.execPath, ["dist/main.js"], { env, stdio: process.env.DEBUG ? "inherit" : "ignore" });
+const stop = () => { try { dev.kill(); } catch {} mock.close(); };
 
 try {
   for (let i = 0; i < 60; i++) { try { await fetch(BASE + "/"); break; } catch { await new Promise((r) => setTimeout(r, 500)); } }

@@ -1,6 +1,6 @@
-import { Env, list } from "./env";
-import { getSettings } from "./extra";
-import { sendToContact, inWindow } from "./send";
+import { Env, list } from "./env.js";
+import { getSettings } from "./extra.js";
+import { sendToContact, inWindow } from "./send.js";
 
 /** Assigns an unassigned contact to the active user with the fewest open conversations (ties: lowest id). */
 export async function autoAssign(env: Env, contactId: number) {

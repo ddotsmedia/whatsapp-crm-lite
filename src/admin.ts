@@ -1,13 +1,13 @@
-import { Env, json, list } from "./env";
-import { User } from "./auth";
-import { hashPassword } from "./crypto";
-import { sendToContact, inWindow } from "./send";
-import { emit, integrationsApi } from "./connectors";
-import { extraApi } from "./extra";
-import { autoApi, numbers } from "./auto";
-import { customFields, sendCsat } from "./engage";
-import { growthApi, slaMinutes } from "./growth";
-import { reportsApi } from "./reports";
+import { Env, json, list } from "./env.js";
+import { User } from "./auth.js";
+import { hashPassword } from "./crypto.js";
+import { sendToContact, inWindow } from "./send.js";
+import { emit, integrationsApi } from "./connectors.js";
+import { extraApi } from "./extra.js";
+import { autoApi, numbers } from "./auto.js";
+import { customFields, sendCsat } from "./engage.js";
+import { growthApi, slaMinutes } from "./growth.js";
+import { reportsApi } from "./reports.js";
 
 const CONTACT_FIELDS = ["name", "email", "company", "notes", "stage", "assigned_to", "blocked", "closed", "follow_up_at", "opted_in", "deal_value"] as const;
 

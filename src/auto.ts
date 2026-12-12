@@ -1,7 +1,7 @@
-import { Env, json, list } from "./env";
-import { User } from "./auth";
-import { sendToContact } from "./send";
-import { deliverDue, processBroadcasts } from "./connectors";
+import { Env, json, list } from "./env.js";
+import { User } from "./auth.js";
+import { sendToContact } from "./send.js";
+import { deliverDue, processBroadcasts } from "./connectors.js";
 
 /** Replies with the first active keyword rule that matches. Returns true if a rule fired. */
 export async function keywordReply(env: Env, contactId: number, body: string | null, ctx?: ExecutionContext): Promise<boolean> {

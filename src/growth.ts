@@ -1,7 +1,7 @@
-import { Env, json } from "./env";
-import { User } from "./auth";
-import { sendToContact } from "./send";
-import { getSettings } from "./extra";
+import { Env, json } from "./env.js";
+import { User } from "./auth.js";
+import { sendToContact } from "./send.js";
+import { getSettings } from "./extra.js";
 
 interface Step { id: string; text: string; options?: { label: string; next?: string }[]; tag?: string; stage?: string; assign?: number; handoff?: boolean }
 

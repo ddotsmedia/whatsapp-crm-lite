@@ -1,5 +1,5 @@
-import { Env } from "./env";
-import { emit } from "./connectors";
+import { Env } from "./env.js";
+import { emit } from "./connectors.js";
 
 export type Outbound = { text: string } | { template_id: number; params?: string[] } | { media: File; caption?: string } | { interactive: string; options: string[]; ids?: string[] };
 export interface SendResult { ok: boolean; status: string; error?: string; id?: number }

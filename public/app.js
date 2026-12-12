@@ -50,7 +50,8 @@ async function start() {
   await loadMe();
   [me.quick, me.templates, me.sequences] = await Promise.all(["quick-replies", "templates", "sequences"].map((p) => api(p).then((r) => (Array.isArray(r.body) ? r.body : []))));
   if ("Notification" in window && Notification.permission === "default") Notification.requestPermission();
-  setInterval(poll, 15000);
+  setInterval(poll, 60000); // fallback; live updates arrive over the socket
+  if (window.io) { let t; io({ path: "/realtime" }).on("inbox", () => { clearTimeout(t); t = setTimeout(poll, 200); }); }
   $("#sidebar").hidden = false;
   $("#who").replaceChildren(el("div", { class: "row" }, avatar({ name: me.email }, "sm"), el("span", {}, me.email.split("@")[0], el("div", { style: "opacity:.7" }, me.role === "admin" ? "Admin" : "Agent"))),
     el("div", { class: "row" }, el("button", { title: "Dark mode", onclick: () => { document.body.classList.toggle("dark"); localStorage.dark = document.body.classList.contains("dark") ? "1" : ""; } }, "◐ Theme"),

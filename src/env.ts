@@ -1,6 +1,5 @@
 export interface Env {
   DB: D1Database;
-  ASSETS: Fetcher;
   WEBHOOK_VERIFY_TOKEN: string;
   META_APP_SECRET: string;
   WHATSAPP_ACCESS_TOKEN?: string;

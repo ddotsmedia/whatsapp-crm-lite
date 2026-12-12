@@ -1,8 +1,8 @@
-import { Env, json, list } from "./env";
-import { User } from "./auth";
-import { randomToken, sha256 } from "./crypto";
-import { sendToContact } from "./send";
-import { customFields } from "./engage";
+import { Env, json, list } from "./env.js";
+import { User } from "./auth.js";
+import { randomToken, sha256 } from "./crypto.js";
+import { sendToContact } from "./send.js";
+import { customFields } from "./engage.js";
 
 export const EVENTS = ["message.received", "message.sent", "contact.created", "contact.updated"];
 const enc = new TextEncoder();

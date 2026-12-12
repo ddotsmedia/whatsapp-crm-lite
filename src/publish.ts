@@ -1,6 +1,6 @@
 import { Env } from "./env";
 
-interface Target { id: string; url: string; tokenSecret: string }
+interface Target { id: string; type?: "internal" | "http"; url?: string; tokenSecret?: string }
 
 export function targets(env: Env): Target[] {
   try { return JSON.parse(env.PUBLISH_TARGETS || "[]"); } catch { return []; }
@@ -17,14 +17,16 @@ export async function publish(env: Env, id: number, adminEmail: string): Promise
   if (!s) return { ok: false, status: "conflict", error: "Not in a publishable state" };
 
   const target = targets(env).find((t) => t.id === (s.target || env.DEFAULT_TARGET));
-  const tokenValue = target ? env[target.tokenSecret] : undefined;
+  const tokenValue = target?.tokenSecret ? env[target.tokenSecret] : undefined;
   let result: { job_id?: string; url?: string } | null = null;
   let error = "";
-  if (!target || typeof tokenValue !== "string" || !tokenValue) {
+  if (target?.type === "internal") {
+    result = { job_id: `internal-${s.id}`, url: `/jobs.html#${s.id}` }; // built-in public job board
+  } else if (!target || !target.url || typeof tokenValue !== "string" || !tokenValue) {
     error = `Publishing target "${s.target || env.DEFAULT_TARGET}" is not configured`;
   } else {
     try {
-      const res = await fetch(target.url, {
+      const res = await fetch(target.url!, {
         method: "POST",
         headers: { authorization: `Bearer ${tokenValue}`, "idempotency-key": `whatsapp-crm-lite-${s.id}`, "content-type": "application/json" },
         body: JSON.stringify(importPayload(s, adminEmail)),

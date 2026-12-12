@@ -19,8 +19,8 @@ const mock = http.createServer((req, res) => {
 execSync("rm -rf .wrangler/e2e && npx wrangler d1 migrations apply whatsapp-crm-lite --local --persist-to .wrangler/e2e", { stdio: "ignore" });
 const admin = execSync("node scripts/create-admin.mjs admin@test.local 'long-test-password' admin").toString();
 execSync(`npx wrangler d1 execute whatsapp-crm-lite --local --persist-to .wrangler/e2e --command "${admin.replace(/"/g, '\\"').replace(/\$/g, "\\$")}"`, { stdio: "ignore" });
-const vars = { META_APP_SECRET: SECRET, WEBHOOK_VERIFY_TOKEN: "vt", ALLOWED_PHONE_NUMBER_IDS: "PN1", ALLOWED_WABA_IDS: "",
-  PUBLISH_TARGETS: JSON.stringify([{ id: "ddotsjobs", url: "http://127.0.0.1:8798/import", tokenSecret: "DDOTSJOBS_IMPORT_TOKEN" }]), DDOTSJOBS_IMPORT_TOKEN: "mock-token" };
+const vars = { META_APP_SECRET: SECRET, WEBHOOK_VERIFY_TOKEN: "vt", ALLOWED_PHONE_NUMBER_IDS: "PN1", ALLOWED_WABA_IDS: "", DEFAULT_TARGET: "ddotsjobs",
+  PUBLISH_TARGETS: JSON.stringify([{ id: "ddotsjobs", type: "http", url: "http://127.0.0.1:8798/import", tokenSecret: "DDOTSJOBS_IMPORT_TOKEN" }]), DDOTSJOBS_IMPORT_TOKEN: "mock-token" };
 const dev = spawn("npx", ["wrangler", "dev", "--port", "8799", "--persist-to", ".wrangler/e2e", ...Object.entries(vars).flatMap(([k, v]) => ["--var", `${k}:${v}`])], { stdio: "ignore", detached: true });
 const stop = () => { try { process.kill(-dev.pid); } catch {} mock.close(); };
 

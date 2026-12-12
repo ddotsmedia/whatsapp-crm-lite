@@ -31,9 +31,13 @@ npx wrangler d1 execute whatsapp-crm-lite --remote --command "<printed SQL>"
 
 Then in the Meta app: WhatsApp > Configuration > Webhook URL `https://<worker>/webhook`, verify token = `WEBHOOK_VERIFY_TOKEN`, subscribe to `messages`. Start with Meta's test number; use a dedicated intake number for production. Do not migrate your existing WhatsApp Business App number just to test this.
 
+## Built-in job board
+
+The default publishing target is `internal`: approved jobs appear on `/jobs.html` and in the public `/jobs.json` feed (reviewed public fields only). This lets the whole flow run live before any website integration.
+
 ## Adding another website
 
-Implement the import endpoint in [docs/INTEGRATION.md](docs/INTEGRATION.md) on that site, add an entry to `PUBLISH_TARGETS`, and store its token with `wrangler secret put`. Admins pick the target per submission.
+Implement the import endpoint in [docs/INTEGRATION.md](docs/INTEGRATION.md) on that site, add an entry with `"type":"http"` to `PUBLISH_TARGETS`, and store its token with `wrangler secret put`. Admins pick the target per submission.
 
 ## Tests
 

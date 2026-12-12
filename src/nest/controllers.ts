@@ -1,0 +1,63 @@
+import { All, Controller, Get, Inject, Post, Req, Res } from "@nestjs/common";
+import { Throttle } from "@nestjs/throttler";
+import type { Request as ExReq, Response as ExRes } from "express";
+import { ENV, ctx } from "./env.provider.js";
+import { toWebRequest, sendWebResponse } from "./bridge.js";
+import { handleWebhook } from "../webhook.js";
+import { currentUser, login, logout } from "../auth.js";
+import { adminApi } from "../admin.js";
+import { publicApi } from "../connectors.js";
+import { runDue } from "../auto.js";
+import { json } from "../env.js";
+import { bus } from "./events.js";
+
+/** CSRF: session cookie is SameSite=Strict and mutations must be JSON or carry X-Requested-With (both force a CORS preflight). */
+const csrfOk = (r: Request) => ["GET", "DELETE", "HEAD"].includes(r.method) || (r.headers.get("content-type") ?? "").startsWith("application/json") || r.headers.get("x-requested-with") === "crm";
+
+@Controller()
+export class WebhookController {
+  constructor(@Inject(ENV) private env: any) {}
+  @All("webhook")
+  @Throttle({ default: { limit: 600, ttl: 60_000 } })
+  async webhook(@Req() req: ExReq, @Res() res: ExRes) {
+    const r = await handleWebhook(await toWebRequest(req), this.env, ctx);
+    if (req.method === "POST" && r.status === 200) bus.emit("inbox", { type: "message" });
+    await sendWebResponse(res, r);
+  }
+  @Get("health")
+  health() { this.env.DB.prepare("SELECT 1").first(); return { ok: true, time: new Date().toISOString() }; }
+}
+
+@Controller("api")
+export class AuthController {
+  constructor(@Inject(ENV) private env: any) {}
+  @Post("login")
+  @Throttle({ default: { limit: 20, ttl: 60_000 } }) // brute-force protection
+  async login(@Req() req: ExReq, @Res() res: ExRes) { const r = await toWebRequest(req); await sendWebResponse(res, csrfOk(r) ? await login(r, this.env) : json({ error: "json_required" }, 415)); }
+  @Post("logout")
+  async logout(@Req() req: ExReq, @Res() res: ExRes) { await sendWebResponse(res, await logout(await toWebRequest(req), this.env)); }
+}
+
+@Controller("api")
+export class AppApiController {
+  constructor(@Inject(ENV) private env: any) {}
+  /** Public REST API for other systems (API key auth). Documented at /docs. */
+  @All("v1/*path")
+  async v1(@Req() req: ExReq, @Res() res: ExRes) {
+    const r = await toWebRequest(req);
+    if (!csrfOk(r)) return sendWebResponse(res, json({ error: "json_required" }, 415));
+    await sendWebResponse(res, await publicApi(r, this.env, new URL(r.url).pathname.slice(8).split("/").filter(Boolean), ctx));
+  }
+  /** Team app API (session cookie auth). */
+  @All("*path")
+  async api(@Req() req: ExReq, @Res() res: ExRes) {
+    runDue(this.env, ctx);
+    const r = await toWebRequest(req);
+    if (!csrfOk(r)) return sendWebResponse(res, json({ error: "json_required" }, 415));
+    const user = await currentUser(r, this.env);
+    if (!user) return sendWebResponse(res, json({ error: "unauthorized" }, 401));
+    const out = await adminApi(r, this.env, user, new URL(r.url).pathname.slice(5).split("/").filter(Boolean), ctx);
+    if (r.method !== "GET" && out.status < 400) bus.emit("inbox", { type: "change" });
+    await sendWebResponse(res, out);
+  }
+}

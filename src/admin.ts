@@ -1,154 +1,205 @@
-import { Env, json } from "./env";
-import { User } from "./auth";
-import { publish, targets } from "./publish";
-import { hashPassword } from "./crypto";
+import { Env, json, list } from "./env.js";
+import { User } from "./auth.js";
+import { hashPassword } from "./crypto.js";
+import { sendToContact, inWindow } from "./send.js";
+import { emit, integrationsApi } from "./connectors.js";
+import { extraApi } from "./extra.js";
+import { autoApi, numbers } from "./auto.js";
+import { customFields, sendCsat } from "./engage.js";
+import { growthApi, slaMinutes } from "./growth.js";
+import { reportsApi } from "./reports.js";
+import { workApi } from "./work.js";
+import { jobsApi } from "./jobs.js";
 
-const EDITABLE = ["title", "company_name", "description", "location", "category", "job_type", "salary_min", "salary_max",
-  "salary_currency", "experience", "public_contact_phone", "public_contact_email", "application_url", "closing_date", "admin_notes", "target"] as const;
-const STATUSES = ["pending", "needs_details", "approved", "publishing", "published", "rejected", "duplicate", "publish_failed"];
-const REVIEWABLE = "('pending', 'needs_details')";
+const CONTACT_FIELDS = ["name", "email", "company", "notes", "stage", "assigned_to", "blocked", "closed", "follow_up_at", "opted_in", "deal_value"] as const;
 
-export async function adminApi(req: Request, env: Env, user: User, path: string[]): Promise<Response> {
-  const db = env.DB;
-  const [res, idStr, sub] = path; // e.g. ["submissions", "12", "action"]
+export async function adminApi(req: Request, env: Env, user: User, path: string[], ctx: ExecutionContext): Promise<Response> {
+  const handled = (await jobsApi(req, env, user, path, ctx)) ?? (await workApi(req, env, user, path, ctx)) ?? (await reportsApi(req, env, user, path)) ?? (await growthApi(req, env, user, path)) ?? (await autoApi(req, env, user, path, ctx)) ?? (await integrationsApi(req, env, user, path, ctx)) ?? (await extraApi(req, env, user, path, ctx));
+  if (handled) return handled;
+  const db = env.DB, M = req.method, isAdmin = user.role === "admin";
+  const [res, idStr, sub, subId] = path;
   const id = Number(idStr);
-  const M = req.method;
+  const body = async () => ((await req.json().catch(() => ({}))) ?? {}) as Record<string, any>;
+  const stages = list(env.STAGES || "new,qualified,customer,lost");
 
-  if (res === "me" && M === "GET") return json({ ...user, targets: targets(env).map((t) => t.id), default_target: env.DEFAULT_TARGET });
-
-  if (res === "submissions" && !idStr && M === "GET") {
-    const u = new URL(req.url);
-    const status = u.searchParams.get("status") || "pending";
-    if (!STATUSES.includes(status)) return json({ error: "bad_status" }, 400);
-    const before = Number(u.searchParams.get("before_id")) || 2 ** 53;
-    const { results } = await db.prepare(`SELECT s.id, s.status, s.title, s.company_name, s.location, s.created_at, s.missing_fields, s.flags,
-        m.message_type, m.media_id IS NOT NULL AS has_attachment, e.display_name AS sender_name, e.status AS sender_status
-      FROM job_submissions s JOIN inbound_messages m ON m.id = s.inbound_message_id LEFT JOIN employers e ON e.id = m.employer_id
-      WHERE s.status = ? AND s.id < ? ORDER BY s.id DESC LIMIT 50`).bind(status, before).all();
-    const counts = await db.prepare("SELECT status, COUNT(*) AS n FROM job_submissions GROUP BY status").all();
-    return json({ items: results, counts: counts.results });
+  if (res === "me" && M === "GET") {
+    const users = await db.prepare("SELECT id, email, role, disabled FROM admin_users ORDER BY email").all();
+    const tags = await db.prepare("SELECT id, name, color FROM tags ORDER BY name").all();
+    return json({ ...user, stages, users: users.results, tags: tags.results, numbers: numbers(env), custom_fields: await customFields(env), sla_minutes: await slaMinutes(env) });
   }
 
-  if (res === "submissions" && id) {
-    const s = await db.prepare("SELECT * FROM job_submissions WHERE id = ?").bind(id).first<any>();
-    if (!s) return json({ error: "not_found" }, 404);
+  // ---- Inbox: conversations (one per contact) with search and filters ----
+  if (res === "contacts" && !idStr && M === "GET") {
+    const q = new URL(req.url).searchParams;
+    const where: string[] = [], args: unknown[] = [];
+    const add = (sql: string, ...v: unknown[]) => { where.push(sql); args.push(...v); };
+    const term = q.get("q")?.trim();
+    if (term) { const like = `%${term}%`; add("(c.name LIKE ? OR c.phone LIKE ? OR c.company LIKE ? OR c.email LIKE ? OR c.username LIKE ?)", like, like, like, like, like); }
+    if (q.get("stage")) add("c.stage = ?", q.get("stage"));
+    if (q.get("number")) add("c.phone_number_id = ?", q.get("number"));
+    if (q.get("tag")) add("EXISTS (SELECT 1 FROM contact_tags ct WHERE ct.contact_id = c.id AND ct.tag_id = ?)", Number(q.get("tag")));
+    const a = q.get("assigned");
+    if (a === "me") add("c.assigned_to = ?", user.id); else if (a === "none") add("c.assigned_to IS NULL"); else if (a) add("c.assigned_to = ?", Number(a));
+    if (q.get("from")) add("c.last_message_at >= ?", q.get("from"));
+    if (q.get("to")) add("c.last_message_at < date(?, '+1 day')", q.get("to"));
+    if (q.get("blocked") !== "1") add("c.blocked = 0");
+    const st = q.get("status") || "open";
+    const snoozed = "(c.snoozed_until IS NOT NULL AND c.snoozed_until > strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))";
+    if (q.get("snoozed") === "1" || st === "snoozed") add(snoozed); else if (st === "open") add(`c.closed = 0 AND NOT ${snoozed}`);
+    if (st === "open" && q.get("snoozed") === "1") add("c.closed = 0"); else if (st === "closed") add("c.closed = 1");
+    const lastDir = "(SELECT direction FROM messages m WHERE m.contact_id = c.id ORDER BY m.id DESC LIMIT 1)";
+    if (q.get("waiting") === "1") add(`${lastDir} = 'in' AND c.last_inbound_at < ?`, new Date(Date.now() - (await slaMinutes(env) || 30) * 60000).toISOString());
+    if (q.get("followup") === "1") add("c.follow_up_at IS NOT NULL AND c.follow_up_at <= date('now')");
+    const unreadSql = "(SELECT COUNT(*) FROM messages m WHERE m.contact_id = c.id AND m.direction = 'in' AND m.id > c.last_read_message_id)";
+    if (q.get("unread") === "1") add(`${unreadSql} > 0`);
+    const offset = Math.max(0, Number(q.get("offset")) || 0);
+    const { results } = await db.prepare(`SELECT c.id, c.phone_number_id, c.email, c.opted_in, c.deal_value, c.last_inbound_at, (SELECT direction FROM messages m WHERE m.contact_id = c.id ORDER BY m.id DESC LIMIT 1) AS last_dir, c.name, c.phone, c.username, c.company, c.stage, c.assigned_to, c.last_message_at, c.follow_up_at, c.closed, c.pinned, c.snoozed_until, ${unreadSql} AS unread,
+        (SELECT COALESCE(body, '[' || type || ']') FROM messages m WHERE m.contact_id = c.id ORDER BY m.id DESC LIMIT 1) AS preview,
+        (SELECT group_concat(tag_id) FROM contact_tags ct WHERE ct.contact_id = c.id) AS tag_ids
+      FROM contacts c ${where.length ? "WHERE " + where.join(" AND ") : ""}
+      ORDER BY c.pinned DESC, c.last_message_at DESC LIMIT 50 OFFSET ${offset}`).bind(...args).all();
+    return json({ items: results, offset });
+  }
+
+  if (res === "contacts" && id) {
+    const c = await db.prepare("SELECT * FROM contacts WHERE id = ?").bind(id).first<any>();
+    if (!c) return json({ error: "not_found" }, 404);
 
     if (!sub && M === "GET") {
-      const msg = await db.prepare(`SELECT id, message_type, body, media_id, media_mime, media_filename, sent_at, received_at FROM inbound_messages WHERE id = ?`)
-        .bind(s.inbound_message_id).first<any>();
-      const emp = await db.prepare(`SELECT e.* FROM employers e JOIN inbound_messages m ON m.employer_id = e.id WHERE m.id = ?`).bind(s.inbound_message_id).first();
-      const events = await db.prepare("SELECT admin_id, action, after_json, created_at FROM moderation_events WHERE submission_id = ? ORDER BY id DESC LIMIT 100").bind(id).all();
-      const siblings = await db.prepare("SELECT id, draft_index, status, title FROM job_submissions WHERE inbound_message_id = ? AND id != ?").bind(s.inbound_message_id, id).all();
-      return json({ submission: s, message: msg, employer: emp, events: events.results, siblings: siblings.results });
+      const msgs = await db.prepare(`SELECT id, direction, type, body, media_id IS NOT NULL AS has_media, media_mime, media_filename, status, error, sent_at,
+          (SELECT email FROM admin_users u WHERE u.id = sent_by) AS sent_by
+        FROM (SELECT * FROM messages WHERE contact_id = ? ORDER BY id DESC LIMIT 200) ORDER BY id`).bind(id).all<any>();
+      const tags = await db.prepare("SELECT tag_id FROM contact_tags WHERE contact_id = ?").bind(id).all<any>();
+      const act = await db.prepare("SELECT user_email, action, detail, created_at FROM activity WHERE contact_id = ? ORDER BY id DESC LIMIT 50").bind(id).all();
+      const last = msgs.results.at(-1)?.id ?? 0;
+      if (last > c.last_read_message_id) await db.prepare("UPDATE contacts SET last_read_message_id = MAX(last_read_message_id, ?) WHERE id = ?").bind(last, id).run();
+      const notes = await db.prepare("SELECT id, user_email, body, created_at FROM internal_notes WHERE contact_id = ? ORDER BY id DESC LIMIT 100").bind(id).all();
+      const csat = await db.prepare("SELECT rating, created_at FROM csat WHERE contact_id = ? ORDER BY id DESC LIMIT 5").bind(id).all();
+      return json({ contact: c, notes: notes.results, csat: csat.results, window_open: inWindow(c), messages: msgs.results, tag_ids: tags.results.map((t) => t.tag_id), activity: act.results });
     }
 
     if (!sub && M === "PATCH") {
-      const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
-      if (!body) return json({ error: "bad_request" }, 400);
-      const keys = EDITABLE.filter((k) => k in body);
+      const b = await body();
+      if (b.custom && typeof b.custom === "object") {
+        const allowed = await customFields(env);
+        const patch = Object.fromEntries(Object.entries(b.custom).filter(([k]) => allowed.includes(k)).map(([k, v]) => [k, v === "" || v == null ? null : String(v).slice(0, 500)]));
+        await db.batch([db.prepare("UPDATE contacts SET custom_json = json_patch(custom_json, ?) WHERE id = ?").bind(JSON.stringify(patch), id), log(db, id, user, "update", { custom: patch })]);
+        if (!CONTACT_FIELDS.some((k) => k in b)) return json({ ok: true });
+      }
+      const keys = CONTACT_FIELDS.filter((k) => k in b && (k !== "blocked" || isAdmin));
       if (!keys.length) return json({ error: "nothing_to_update" }, 400);
+      if ("stage" in b && !stages.includes(b.stage)) return json({ error: "bad_stage" }, 400);
       const vals = keys.map((k) => {
-        const v = body[k];
-        if (v === "" || v === null || v === undefined) return null;
-        if (k === "salary_min" || k === "salary_max") return Number.isFinite(Number(v)) ? Number(v) : null;
-        return String(v).slice(0, k === "description" ? 8000 : 500);
+        const v = b[k];
+        if (k === "assigned_to") return v ? Number(v) : null;
+        if (k === "deal_value") return v === "" || v == null || !Number.isFinite(Number(v)) ? null : Number(v);
+        if (k === "blocked" || k === "closed" || k === "opted_in") return v ? 1 : 0;
+        if (k === "follow_up_at") return /^\d{4}-\d{2}-\d{2}$/.test(String(v ?? "")) ? String(v) : null;
+        return v === "" || v == null ? null : String(v).slice(0, k === "notes" ? 5000 : 200);
       });
-      const r = await db.prepare(`UPDATE job_submissions SET ${keys.map((k, i) => `${k} = ?${i + 2}`).join(", ")}, updated_at = CURRENT_TIMESTAMP
-        WHERE id = ?1 AND status IN ${REVIEWABLE} RETURNING id`).bind(id, ...vals).first();
-      if (!r) return json({ error: "not_editable", status: s.status }, 409);
-      await audit(db, id, user, "edit", pick(s, keys), Object.fromEntries(keys.map((k, i) => [k, vals[i]])));
+      await db.batch([
+        db.prepare(`UPDATE contacts SET ${keys.map((k, i) => `${k} = ?${i + 2}`).join(", ")} WHERE id = ?1`).bind(id, ...vals),
+        log(db, id, user, "update", Object.fromEntries(keys.map((k, i) => [k, k === "notes" ? "(edited)" : vals[i]]))),
+      ]);
+      if (keys.includes("closed") && b.closed && !c.closed) await sendCsat(env, id, ctx);
+      await emit(env, ctx, "contact.updated", { contact_id: id, changed: keys });
       return json({ ok: true });
     }
 
-    if (sub === "action" && M === "POST") {
-      const { action, reason } = (await req.json().catch(() => ({}))) as any;
-      const note = typeof reason === "string" ? reason.slice(0, 1000) : null;
-      if (action === "approve") {
-        const missing = ["title", "description"].filter((k) => !s[k]);
-        if (!s.public_contact_email && !s.public_contact_phone && !s.application_url) missing.push("application contact");
-        if (missing.length) return json({ error: "missing_fields", missing }, 422);
-        const r = await db.prepare(`UPDATE job_submissions SET status = 'approved', approved_by = ?2, approved_at = CURRENT_TIMESTAMP,
-          target = COALESCE(target, ?3), updated_at = CURRENT_TIMESTAMP WHERE id = ?1 AND status IN ${REVIEWABLE} RETURNING *`)
-          .bind(id, user.email, env.DEFAULT_TARGET).first();
-        if (!r) return json({ error: "already_handled" }, 409);
-        await audit(db, id, user, "approve", null, r);
-        return json(await publish(env, id, user.email));
-      }
-      const to = ({ reject: "rejected", duplicate: "duplicate", needs_details: "needs_details" } as Record<string, string>)[action];
-      if (to) {
-        if (to !== "needs_details" && !note) return json({ error: "reason_required" }, 422);
-        const r = await db.prepare(`UPDATE job_submissions SET status = ?2, admin_notes = COALESCE(?3, admin_notes), updated_at = CURRENT_TIMESTAMP
-          WHERE id = ?1 AND status IN ${REVIEWABLE} RETURNING id`).bind(id, to, note).first();
-        if (!r) return json({ error: "already_handled" }, 409);
-        await audit(db, id, user, action, { status: s.status }, { status: to, reason: note });
-        return json({ ok: true, status: to });
-      }
-      if (action === "reopen") {
-        const r = await db.prepare(`UPDATE job_submissions SET status = 'pending', updated_at = CURRENT_TIMESTAMP
-          WHERE id = ? AND status IN ('rejected', 'duplicate') RETURNING id`).bind(id).first();
-        if (!r) return json({ error: "cannot_reopen" }, 409);
-        await audit(db, id, user, "reopen", { status: s.status }, { status: "pending" });
-        return json({ ok: true, status: "pending" });
-      }
-      if (action === "publish") return json(await publish(env, id, user.email)); // retry; same idempotency key
-      if (action === "split") {
-        const r = await db.prepare(`INSERT INTO job_submissions (inbound_message_id, draft_index, description, flags, missing_fields)
-          SELECT inbound_message_id, (SELECT MAX(draft_index) + 1 FROM job_submissions WHERE inbound_message_id = ?2), description, flags, '[]'
-          FROM job_submissions WHERE id = ?1 RETURNING id`).bind(id, s.inbound_message_id).first<{ id: number }>();
-        await audit(db, r!.id, user, "split_from", null, { from: id });
-        return json({ ok: true, id: r!.id });
-      }
-      return json({ error: "unknown_action" }, 400);
+    if (sub === "messages" && M === "POST") {
+      const b = await body();
+      const out = b.template_id ? { template_id: Number(b.template_id), params: b.params } : Array.isArray(b.options) && b.options.length ? { interactive: b.text, options: b.options } : { text: b.text };
+      const r = await sendToContact(env, id, out, { userId: user.id, label: user.email }, undefined, ctx);
+      return json(r, r.ok ? 200 : 422);
     }
 
-    if (sub === "media" && M === "GET") return media(env, s.inbound_message_id);
+    if (sub === "notes" && M === "POST") {
+      const b = await body();
+      const text = String(b.body ?? "").trim().slice(0, 5000);
+      if (!text) return json({ error: "Note is empty" }, 400);
+      await db.prepare("INSERT INTO internal_notes (contact_id, user_email, body) VALUES (?, ?, ?)").bind(id, user.email, text).run();
+      return json({ ok: true });
+    }
+
+    if (sub === "tags" && M === "POST") {
+      const b = await body();
+      const name = String(b.name ?? "").trim().slice(0, 40);
+      if (!name) return json({ error: "tag_required" }, 400);
+      await db.batch([
+        db.prepare("INSERT INTO tags (name) VALUES (?) ON CONFLICT(name) DO NOTHING").bind(name),
+        db.prepare("INSERT OR IGNORE INTO contact_tags (contact_id, tag_id) SELECT ?, id FROM tags WHERE name = ?").bind(id, name),
+        log(db, id, user, "tag", { add: name }),
+      ]);
+      return json({ ok: true });
+    }
+    if (sub === "tags" && subId && M === "DELETE") {
+      await db.batch([db.prepare("DELETE FROM contact_tags WHERE contact_id = ? AND tag_id = ?").bind(id, Number(subId)), log(db, id, user, "tag", { remove: Number(subId) })]);
+      return json({ ok: true });
+    }
   }
 
-  if (res === "employers" && id && M === "POST") {
-    if (user.role !== "admin") return json({ error: "forbidden" }, 403);
-    const { status, company_name } = (await req.json().catch(() => ({}))) as any;
-    if (status && !["new", "verified", "blocked"].includes(status)) return json({ error: "bad_status" }, 400);
-    await db.prepare("UPDATE employers SET status = COALESCE(?2, status), company_name = COALESCE(?3, company_name) WHERE id = ?1")
-      .bind(id, status ?? null, typeof company_name === "string" ? company_name.slice(0, 200) : null).run();
+  if (res === "messages" && id && sub === "media" && M === "GET") return media(env, id);
+
+  // ---- Admin-only settings: tags and users ----
+  if (res === "tags" && id && M === "DELETE") {
+    if (!isAdmin) return json({ error: "forbidden" }, 403);
+    await db.batch([db.prepare("DELETE FROM contact_tags WHERE tag_id = ?").bind(id), db.prepare("DELETE FROM tags WHERE id = ?").bind(id)]);
+    return json({ ok: true });
+  }
+  if (res === "tags" && id && M === "PATCH") {
+    if (!isAdmin) return json({ error: "forbidden" }, 403);
+    const b = await body();
+    if (!/^#[0-9a-f]{6}$/i.test(b.color ?? "")) return json({ error: "bad_color" }, 400);
+    await db.prepare("UPDATE tags SET color = ? WHERE id = ?").bind(b.color, id).run();
     return json({ ok: true });
   }
 
-  if (res === "users" && M === "POST") {
-    if (user.role !== "admin") return json({ error: "forbidden" }, 403);
-    const { email, password, role } = (await req.json().catch(() => ({}))) as any;
-    if (typeof email !== "string" || typeof password !== "string" || password.length < 12) return json({ error: "email and 12+ char password required" }, 400);
-    await db.prepare("INSERT INTO admin_users (email, password_hash, role) VALUES (?, ?, ?)")
-      .bind(email.trim().toLowerCase(), await hashPassword(password), role === "admin" ? "admin" : "reviewer").run();
-    return json({ ok: true });
+  if (res === "users") {
+    if (!isAdmin) return json({ error: "forbidden" }, 403);
+    const b = M === "GET" ? {} : await body();
+    const role = b.role === "admin" ? "admin" : "reviewer";
+    if (!id && M === "POST") {
+      if (typeof b.email !== "string" || !/^\S+@\S+$/.test(b.email) || typeof b.password !== "string" || b.password.length < 12)
+        return json({ error: "Valid email and a 12+ character password are required" }, 400);
+      const r = await db.prepare("INSERT INTO admin_users (email, password_hash, role) VALUES (?, ?, ?) ON CONFLICT(email) DO NOTHING RETURNING id")
+        .bind(b.email.trim().toLowerCase(), await hashPassword(b.password), role).first();
+      return r ? json({ ok: true }) : json({ error: "User already exists" }, 409);
+    }
+    if (id && M === "PATCH") {
+      if (id === user.id && (b.disabled || b.role === "reviewer")) return json({ error: "You can't disable or demote yourself" }, 400);
+      if (typeof b.password === "string" && b.password.length < 12) return json({ error: "Password must be 12+ characters" }, 400);
+      const stmts = [db.prepare("UPDATE admin_users SET role = COALESCE(?2, role), disabled = COALESCE(?3, disabled) WHERE id = ?1")
+        .bind(id, "role" in b ? role : null, "disabled" in b ? (b.disabled ? 1 : 0) : null)];
+      if (b.password) stmts.push(db.prepare("UPDATE admin_users SET password_hash = ? WHERE id = ?").bind(await hashPassword(b.password), id));
+      if (b.disabled || b.password) stmts.push(db.prepare("DELETE FROM admin_sessions WHERE user_id = ?").bind(id));
+      await db.batch(stmts);
+      return json({ ok: true });
+    }
   }
 
   return json({ error: "not_found" }, 404);
 }
 
-/** Streams an attachment from Meta's media API to an authenticated admin. Nothing is stored or made public. */
+const log = (db: D1Database, contactId: number, user: User, action: string, detail: unknown) =>
+  db.prepare("INSERT INTO activity (contact_id, user_email, action, detail) VALUES (?, ?, ?, ?)").bind(contactId, user.email, action, JSON.stringify(detail));
+
+/** Streams an attachment from Meta's media API to a signed-in user. Nothing is stored or made public. */
 async function media(env: Env, messageId: number): Promise<Response> {
-  const m = await env.DB.prepare("SELECT media_id FROM inbound_messages WHERE id = ?").bind(messageId).first<{ media_id: string }>();
+  const m = await env.DB.prepare("SELECT media_id FROM messages WHERE id = ?").bind(messageId).first<{ media_id: string }>();
   if (!m?.media_id) return json({ error: "no_media" }, 404);
   if (!env.WHATSAPP_ACCESS_TOKEN) return json({ error: "WHATSAPP_ACCESS_TOKEN not configured" }, 501);
   const auth = { authorization: `Bearer ${env.WHATSAPP_ACCESS_TOKEN}` };
   const meta = (await (await fetch(`https://graph.facebook.com/${env.GRAPH_API_VERSION}/${encodeURIComponent(m.media_id)}`, { headers: auth })).json()) as any;
   if (!meta?.url) return json({ error: "media_unavailable" }, 502);
-  const size = Number(meta.file_size ?? 0);
-  if (size > 20_000_000) return json({ error: "too_large" }, 413);
+  if (Number(meta.file_size ?? 0) > 20_000_000) return json({ error: "too_large" }, 413);
   const f = await fetch(meta.url, { headers: auth });
   if (!f.ok) return json({ error: "media_download_failed" }, 502);
   const safe = /^(image\/(jpeg|png|webp)|application\/pdf)$/.test(meta.mime_type);
   return new Response(f.body, {
     headers: {
-      "content-type": safe ? meta.mime_type : "application/octet-stream",
-      "content-disposition": safe ? "inline" : "attachment",
+      "content-type": safe ? meta.mime_type : "application/octet-stream", "content-disposition": safe ? "inline" : "attachment",
       "content-security-policy": "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox",
       "x-content-type-options": "nosniff", "cache-control": "private, no-store",
     },
   });
 }
-
-const pick = (o: any, keys: readonly string[]) => Object.fromEntries(keys.map((k) => [k, o[k]]));
-const audit = (db: D1Database, id: number, user: User, action: string, before: unknown, after: unknown) =>
-  db.prepare("INSERT INTO moderation_events (submission_id, admin_id, action, before_json, after_json) VALUES (?, ?, ?, ?, ?)")
-    .bind(id, user.email, action, before == null ? null : JSON.stringify(before), after == null ? null : JSON.stringify(after)).run();

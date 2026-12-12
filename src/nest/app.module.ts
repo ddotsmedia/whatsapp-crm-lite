@@ -1,0 +1,21 @@
+import { Module } from "@nestjs/common";
+import { APP_GUARD } from "@nestjs/core";
+import { ScheduleModule } from "@nestjs/schedule";
+import { ServeStaticModule } from "@nestjs/serve-static";
+import { ThrottlerGuard, ThrottlerModule } from "@nestjs/throttler";
+import { join } from "node:path";
+import { ENV, ROOT, createEnv } from "./env.provider.js";
+import { AppApiController, AuthController, WebhookController } from "./controllers.js";
+import { RealtimeGateway } from "./realtime.gateway.js";
+import { JobsService } from "./jobs.service.js";
+
+@Module({
+  imports: [
+    ScheduleModule.forRoot(),
+    ThrottlerModule.forRoot([{ ttl: 60_000, limit: Number(process.env.RATE_LIMIT_PER_MIN || 1200) }]),
+    ServeStaticModule.forRoot({ rootPath: join(ROOT, "public"), exclude: ["/api/{*path}", "/webhook", "/docs/{*path}", "/realtime/{*path}"] }),
+  ],
+  controllers: [WebhookController, AuthController, AppApiController],
+  providers: [{ provide: ENV, useFactory: createEnv }, RealtimeGateway, JobsService, { provide: APP_GUARD, useClass: ThrottlerGuard }],
+})
+export class AppModule {}

@@ -1,0 +1,48 @@
+# Production stack: the CRM app + Caddy (automatic HTTPS from Let's Encrypt).
+# Usage on the VPS: cp deploy/.env.production.example .env && edit it, then: docker compose up -d --build
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  app:
+    build: .
+    image: whatsapp-crm-lite:latest
+    restart: unless-stopped
+    logging: *logging
+    env_file: .env
+    environment:
+      HOST: 0.0.0.0
+      PORT: 8787
+      DATABASE_PATH: /app/data/crm.sqlite
+      TRUST_PROXY: "1"
+    volumes:
+      - crm-data:/app/data
+      - ./backups:/app/backups
+    expose:
+      - "8787"
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    logging: *logging
+    depends_on:
+      - app
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      DOMAIN: ${DOMAIN:?Set DOMAIN in .env}
+      ACME_EMAIL: ${ACME_EMAIL:-}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+volumes:
+  crm-data:
+  caddy-data:
+  caddy-config:

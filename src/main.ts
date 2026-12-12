@@ -1,0 +1,31 @@
+import "reflect-metadata";
+import "dotenv/config";
+import { Logger } from "@nestjs/common";
+import { NestFactory } from "@nestjs/core";
+import type { NestExpressApplication } from "@nestjs/platform-express";
+import { createRequire } from "node:module";
+import express from "express";
+import helmet from "helmet";
+import { AppModule } from "./nest/app.module.js";
+import { openApiDoc } from "./nest/openapi.js";
+
+async function bootstrap() {
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, { bodyParser: false, logger: ["error", "warn", "log"] });
+  app.use(helmet({ contentSecurityPolicy: { directives: { "script-src": ["'self'"], "img-src": ["'self'", "data:"], "connect-src": ["'self'", "ws:", "wss:"] } } }));
+
+  // Behind a reverse proxy (Caddy/nginx), use the real client IP for rate limits. Example: TRUST_PROXY=1
+  if (process.env.TRUST_PROXY) app.set("trust proxy", /^\d+$/.test(process.env.TRUST_PROXY) ? Number(process.env.TRUST_PROXY) : process.env.TRUST_PROXY);
+
+  // API docs: Swagger UI static files (no build tools shipped) + the hand-written OpenAPI document.
+  const uiDir = createRequire(import.meta.url)("swagger-ui-dist").getAbsoluteFSPath();
+  app.use("/docs/ui", express.static(uiDir, { index: false }));
+  app.use("/docs/init.js", (_req: any, res: any) => res.type("js").send(`window.onload=()=>{window.ui=SwaggerUIBundle({url:"/docs/openapi.json",dom_id:"#swagger-ui"})}`));
+  app.use("/docs/openapi.json", (_req: any, res: any) => res.json(openApiDoc));
+  app.use(/^\/docs\/?$/, (_req: any, res: any) => res.type("html").send(`<!doctype html><html><head><meta charset="utf-8"><title>WhatsApp CRM API</title>
+<link rel="stylesheet" href="/docs/ui/swagger-ui.css"></head><body><div id="swagger-ui"></div><script src="/docs/ui/swagger-ui-bundle.js"></script><script src="/docs/init.js"></script></body></html>`));
+  app.enableShutdownHooks();
+  const port = Number(process.env.PORT || 8787);
+  await app.listen(port, process.env.HOST || "127.0.0.1");
+  new Logger("CRM").log(`WhatsApp CRM running on http://localhost:${port} (API docs: /docs)`);
+}
+bootstrap();

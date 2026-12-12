@@ -1,12 +1,16 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>WhatsApp job intake</title><link rel="stylesheet" href="/style.css"></head>
+<title>WhatsApp CRM</title><link rel="stylesheet" href="/style.css"></head>
 <body>
-<header><strong>WhatsApp job intake</strong><span id="who"></span></header>
-<main id="app"></main>
-<template id="login-tpl"><form id="login" class="card narrow"><h2>Sign in</h2>
+<div class="shell">
+  <aside id="sidebar" hidden><div class="brand"><span class="logo">◉</span> CRM Lite</div><nav id="nav"></nav><div id="who" class="who"></div></aside>
+  <main id="app"></main>
+</div>
+<div id="toasts"></div>
+<template id="login-tpl"><div class="login-bg"><form id="login" class="card narrow"><div class="brand big"><span class="logo">◉</span> CRM Lite</div><p class="muted">Sign in to your WhatsApp inbox</p>
 <label>Email<input name="email" type="email" required autocomplete="username"></label>
 <label>Password<input name="password" type="password" required autocomplete="current-password"></label>
-<button>Sign in</button><p class="err"></p></form></template>
+<button class="primary wide">Sign in</button><p class="err"></p></form></div></template>
+<script src="/realtime/socket.io.js"></script>
 <script src="/app.js"></script>
 </body></html>

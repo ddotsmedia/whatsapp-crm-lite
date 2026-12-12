@@ -1,0 +1,106 @@
+import { Env } from "./env.js";
+import { emit } from "./connectors.js";
+
+export type Outbound = { text: string } | { template_id: number; params?: string[] } | { media: File; caption?: string } | { interactive: string; options: string[]; ids?: string[] };
+export interface SendResult { ok: boolean; status: string; error?: string; id?: number }
+
+// WhatsApp Cloud API limits per media type.
+const MEDIA_TYPES: Record<string, [string, number]> = {
+  "image/jpeg": ["image", 5e6], "image/png": ["image", 5e6], "application/pdf": ["document", 1e8],
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document": ["document", 1e8],
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": ["document", 1e8], "text/plain": ["document", 1e8],
+  "audio/mpeg": ["audio", 16e6], "audio/ogg": ["audio", 16e6], "video/mp4": ["video", 16e6],
+};
+const safeName = (n: string) => (n || "file").replace(/[^\w.\- ]/g, "_").slice(0, 120);
+const WINDOW_MS = 24 * 3600 * 1000;
+export const inWindow = (c: { last_inbound_at?: string | null }) => !!c.last_inbound_at && Date.now() - Date.parse(c.last_inbound_at) < WINDOW_MS;
+
+/** Monthly usage of outbound messages (simulated ones count too, so limits can be tested locally). */
+export async function usage(env: Env) {
+  const r = await env.DB.prepare(`SELECT
+      SUM(CASE WHEN broadcast_id IS NULL THEN 1 ELSE 0 END) AS service,
+      SUM(CASE WHEN broadcast_id IS NOT NULL THEN 1 ELSE 0 END) AS marketing
+    FROM messages WHERE direction = 'out' AND COALESCE(status, '') != 'failed' AND created_at >= strftime('%Y-%m-01', 'now')`).first<any>();
+  return { service: r?.service ?? 0, marketing: r?.marketing ?? 0,
+    service_limit: Number(env.MONTHLY_SEND_LIMIT ?? 1000), marketing_limit: Number(env.MONTHLY_MARKETING_LIMIT ?? 100), live: env.SEND_MODE === "live" };
+}
+
+/**
+ * Sends one WhatsApp message with all guards: blocked/opt-out, 24h window for free text, monthly caps.
+ * SEND_MODE != "live" (default) records a simulated message and never calls Meta, so nothing is sent or billed.
+ */
+export async function sendToContact(env: Env, contactId: number, out: Outbound, by: { userId?: number; label: string }, broadcastId?: number, ctx?: ExecutionContext): Promise<SendResult> {
+  const db = env.DB;
+  const c = await db.prepare("SELECT * FROM contacts WHERE id = ?").bind(contactId).first<any>();
+  if (!c) return { ok: false, status: "error", error: "Contact not found" };
+  if (c.blocked) return { ok: false, status: "error", error: "Contact is blocked" };
+  if (c.opted_out) return { ok: false, status: "error", error: "Contact opted out (replied STOP)" };
+
+  let body: string, payload: any, file: File | null = null;
+  if ("media" in out) {
+    file = out.media;
+    if (!inWindow(c)) return { ok: false, status: "error", error: "Outside the 24-hour window: use a template" };
+    if (!MEDIA_TYPES[file.type]) return { ok: false, status: "error", error: "Unsupported file type" };
+    if (file.size > MEDIA_TYPES[file.type][1]) return { ok: false, status: "error", error: "File too large" };
+    const kind = MEDIA_TYPES[file.type][0], caption = String(out.caption ?? "").slice(0, 1024);
+    body = caption;
+    payload = { type: kind, [kind]: { ...(kind !== "audio" && caption ? { caption } : {}), ...(kind === "document" ? { filename: safeName(file.name) } : {}) } };
+  } else if ("interactive" in out) {
+    body = String(out.interactive ?? "").trim().slice(0, 1024);
+    const opts = (out.options ?? []).map((o) => String(o).trim()).filter(Boolean).slice(0, 10);
+    if (!body || !opts.length) return { ok: false, status: "error", error: "Text and at least one option are required" };
+    if (!inWindow(c)) return { ok: false, status: "error", error: "Outside the 24-hour window: use a template" };
+    const ids = opts.map((_, i) => out.ids?.[i] ?? `opt_${i + 1}`);
+    // Up to 3 options -> reply buttons (20 chars); more -> list (24 chars per row).
+    payload = opts.length <= 3
+      ? { type: "interactive", interactive: { type: "button", body: { text: body }, action: { buttons: opts.map((t, i) => ({ type: "reply", reply: { id: ids[i], title: t.slice(0, 20) } })) } } }
+      : { type: "interactive", interactive: { type: "list", body: { text: body }, action: { button: "Choose", sections: [{ title: "Options", rows: opts.map((t, i) => ({ id: ids[i], title: t.slice(0, 24) })) }] } } };
+    body += "\n" + opts.map((o) => `[${o}]`).join(" ");
+  } else if ("text" in out) {
+    body = String(out.text ?? "").trim().slice(0, 4096);
+    if (!body) return { ok: false, status: "error", error: "Message is empty" };
+    if (!inWindow(c)) return { ok: false, status: "error", error: "Outside the 24-hour window: use a template" };
+    payload = { type: "text", text: { body, preview_url: false } };
+  } else {
+    const t = await db.prepare("SELECT * FROM templates WHERE id = ?").bind(out.template_id).first<any>();
+    if (!t) return { ok: false, status: "error", error: "Template not found" };
+    const params = (out.params ?? []).map((p) => String(p).slice(0, 500));
+    body = t.body.replace(/\{\{(\d+)\}\}/g, (_: string, n: string) => params[Number(n) - 1] ?? `{{${n}}}`);
+    payload = { type: "template", template: { name: t.name, language: { code: t.language },
+      components: params.length ? [{ type: "body", parameters: params.map((text) => ({ type: "text", text })) }] : [] } };
+  }
+
+  const u = await usage(env);
+  if (broadcastId ? u.marketing >= u.marketing_limit : u.service >= u.service_limit)
+    return { ok: false, status: "error", error: "Monthly sending limit reached" };
+
+  let waId = `sim.${crypto.randomUUID()}`, status = "simulated", error: string | null = null;
+  if (env.SEND_MODE === "live") {
+    if (!c.phone) return { ok: false, status: "error", error: "Contact has no phone number (username-only users can't be messaged yet)" };
+    if (!env.WHATSAPP_ACCESS_TOKEN) return { ok: false, status: "error", error: "WHATSAPP_ACCESS_TOKEN not configured" };
+    try {
+      if (file) { // upload to Meta first, then send by media id
+        const fd = new FormData();
+        fd.append("messaging_product", "whatsapp"); fd.append("type", file.type); fd.append("file", file, safeName(file.name));
+        const up = (await (await fetch(`https://graph.facebook.com/${env.GRAPH_API_VERSION}/${c.phone_number_id}/media`, { method: "POST", headers: { authorization: `Bearer ${env.WHATSAPP_ACCESS_TOKEN}` }, body: fd })).json()) as any;
+        if (!up?.id) throw new Error(up?.error?.message ?? "media upload failed");
+        payload[payload.type].id = up.id;
+      }
+      const r = await fetch(`https://graph.facebook.com/${env.GRAPH_API_VERSION}/${c.phone_number_id}/messages`, {
+        method: "POST", headers: { authorization: `Bearer ${env.WHATSAPP_ACCESS_TOKEN}`, "content-type": "application/json" },
+        body: JSON.stringify({ messaging_product: "whatsapp", recipient_type: "individual", to: c.phone, ...payload }),
+        signal: AbortSignal.timeout(15000),
+      });
+      const j = (await r.json().catch(() => ({}))) as any;
+      if (r.ok && j.messages?.[0]?.id) { waId = j.messages[0].id; status = "sent"; }
+      else { status = "failed"; error = String(j.error?.message ?? `HTTP ${r.status}`).slice(0, 300); }
+    } catch (e) { status = "failed"; error = (e as Error).message.slice(0, 300); }
+  }
+  const row = await db.prepare(`INSERT INTO messages (contact_id, phone_number_id, wa_message_id, direction, type, body, status, error, sent_by, broadcast_id, sent_at, media_id, media_mime, media_filename)
+    VALUES (?, ?, ?, 'out', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`)
+    .bind(c.id, c.phone_number_id, waId, payload.type, body || null, status, error, by.userId ?? null, broadcastId ?? null, new Date().toISOString(),
+      file ? payload[payload.type].id ?? null : null, file?.type ?? null, file ? safeName(file.name) : null).first<{ id: number }>();
+  await db.prepare("UPDATE contacts SET last_message_at = ?, closed = 0 WHERE id = ?").bind(new Date().toISOString(), c.id).run();
+  if (status !== "failed") await emit(env, ctx, "message.sent", { contact_id: c.id, message_id: row!.id, type: payload.type, body, by: by.label });
+  return status === "failed" ? { ok: false, status, error: error!, id: row!.id } : { ok: true, status, id: row!.id };
+}

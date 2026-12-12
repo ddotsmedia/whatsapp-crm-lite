@@ -1,44 +1,74 @@
 # WhatsApp CRM lite
 
-Standalone WhatsApp job intake for DdotsMediaJobs. Employers send vacancies to a WhatsApp number, they land in a private review queue, and an admin approves them before they are published to a job website (ddotsjobs.com first; other sites can be added as publishing targets).
+Standalone, self-hosted WhatsApp CRM built on the official Meta WhatsApp Cloud API. Messages arrive through a signed webhook and become conversations in a shared team inbox.
 
-Stack: Cloudflare Worker + D1 + static admin page. Official Meta WhatsApp Cloud API. No outgoing WhatsApp messages and no AI in v1, so messaging cost is AED 0.
+Built on **NestJS** (Node 22+) with a local SQLite database file. It runs entirely on your own PC; no cloud account is needed.
 
-## How it works
+**Stack:** NestJS 12 (Express), SQLite (`node:sqlite`, WAL), scheduled background jobs (`@nestjs/schedule`), live inbox updates over WebSockets (socket.io at `/realtime`), rate limiting (`@nestjs/throttler`), security headers (helmet), Swagger API docs at `/docs`, health check at `/health`.
 
-1. `POST /webhook` verifies Meta's `X-Hub-Signature-256` on the raw body, checks the phone number ID (and optional WABA ID) allowlist, and stores each message once (`UNIQUE(phone_number_id, wa_message_id)`) together with a pending submission in one D1 transaction. Storage failure returns 503 so Meta retries. Status-only events, group messages and unknown numbers never create submissions.
-2. Senders are keyed by business-scoped user ID (`from_user_id`) with phone number optional, so username users work.
-3. Simple rules pre-fill title, company, location, salary, experience, contact and closing date, and flag missing fields, suspicious links and fee mentions. Uncertain fields stay empty. The original message is always kept.
-4. Admins review at `/`: original message beside editable fields, approve / needs details / duplicate / reject (reason required) / split one message into several vacancies, block or verify senders. Every action is audited.
-5. Approve publishes through the target's import endpoint with a stable `Idempotency-Key`. A guarded status transition means double clicks or retries create one job. Failures show as `publish_failed` with a retry button.
-6. Attachments are streamed from Meta's media API to signed-in admins only (needs `WHATSAPP_ACCESS_TOKEN`); nothing is stored or made public.
+## Features
 
-## Setup
+**Phase 1 (done)**
+- Inbox of conversations, one per contact. Shows unread counts and a preview of the last message.
+- Contact profile with name, company, email, private notes, pipeline stage, assignee and tags.
+- Search by name, phone, company, email or username. Filter by stage, tag, assignee (me / unassigned / a person), unread and date.
+- Team users with admin and agent roles. Admins add, disable and reset users, manage tags, and block contacts. Every change is recorded in an activity log.
+- Reliable intake. The webhook checks Meta's `X-Hub-Signature-256` signature and accepts only allowlisted numbers. Each message is stored exactly once, even under retries or concurrent deliveries. Contacts are keyed by business-scoped user ID, so contacts without a phone number work. Attachments are streamed only to signed-in users.
+
+**Phase 2 (done):** Reply from the inbox. Free text is allowed inside the 24-hour window. Outside it, you can send only approved templates (with parameters). Monthly caps on sends. Delivery receipts (sent / delivered / read / failed). STOP/START opt-out. Quick replies, where `{{name}}` is replaced with the contact's name.
+**Phase 3 (done):** CSV export of contacts. CSV import that creates or updates contacts by phone and handles tags and opt-in. A dashboard with new contacts, open conversations, follow-ups due, messages per day, average first response time, the pipeline, team workload and monthly usage.
+**Phase 4 (done):** Connectors, which are outgoing webhooks with an HMAC signature (`X-CRM-Signature`), a durable retry queue and a delivery log. A REST API secured by API keys (`/api/v1/contacts`, `/api/v1/contacts/{id}/messages`). Broadcasts with templates, sent only to opted-in contacts filtered by tag or stage, with a stop button and a monthly broadcast cap.
+**Phase 5 (done):** An away message outside business hours, sent at most once per 12 hours per contact. Mark conversations done; a new message reopens them. Follow-up dates with a "due" filter. Merging duplicate contacts, with the merged identity's future messages routed to the kept contact. Unread count in the browser tab and desktop notifications.
+
+**Round 2 (done):** Send images and files from the inbox (uploaded to Meta in live mode; type and size limits enforced). Keyword auto-replies (contains or exact match, with hit counts). Scheduled messages with a cancel option. Saved filter views for each user. Multiple WhatsApp numbers, labelled with `NUMBER_LABELS` and filterable in the inbox.
+
+**Round 3 (done):** WhatsApp reply buttons (up to 3) and lists (up to 10). Automatic assignment of new conversations to the least busy person. Custom contact fields, editable in the side panel and mapped from CSV columns of the same name. A Good / Okay / Bad satisfaction survey when a chat is marked done, with ratings shown on the dashboard and per agent. Internal team notes shown inside the conversation.
+
+**Round 4 (done, based on features common in other WhatsApp CRMs):**
+- Chatbot menu flows started by a keyword. Each flow has steps with buttons, and steps can add tags, set the stage, assign the chat, or hand over to a person.
+- A deals pipeline board with drag and drop and deal values.
+- Alerts for chats waiting longer than a set time without a reply.
+- Follow-up drip sequences.
+- A WhatsApp click-to-chat link generator and a website chat button (`/widget.js`).
+- `/shortcut` + Tab quick replies and dark mode.
+
+**Round 5 (done): a redesigned interface.**
+- A sidebar layout with contact avatars, read ticks, day separators, toasts, and light and dark themes.
+- A Home page with a setup checklist and progress ring.
+- A Contacts table with bulk tag, stage, assign, done and opt-in actions.
+- A Reports page with a message-volume chart, a "when customers message you" heatmap, and charts for tags, deal value, agents and message types.
+- Dashboard charts and usage meters.
+- WhatsApp phone previews for templates, broadcasts and the website button.
+
+**Round 6 (done):** Team tasks with due dates (per conversation and a Tasks page). A product catalog and orders taken in chat, with status tracking and an optional order summary sent to the customer. Snooze and pin conversations. Starred messages and search inside all messages. An admin audit log with CSV export. QR codes for the click-to-chat link (generated locally). Broadcast delivered / read / replied stats. A live "also viewing" warning when two agents open the same chat.
+
+**Job post intake (for job websites such as ddotsmediajobs.com):** choose one or more WhatsApp numbers as job intake numbers on the **Job waiting list** page. Every message sent to those numbers becomes a job post on the waiting list instead of a normal chat. Follow-up messages within 15 minutes, including images, join the same post. Rule-based extraction fills in the title, company, location, salary, email and phone, and admins can edit those fields. Admins approve, reject, or ask the sender for missing details over WhatsApp. An optional thank-you reply can be sent. Approved posts are sent as signed `job.approved` events to any connector, such as your job website's import endpoint.
+
+**Sending is simulated by default** (`SEND_MODE = "simulate"`). Replies are recorded but never sent to Meta, so nothing is delivered or billed. Set `SEND_MODE = "live"` with a `WHATSAPP_ACCESS_TOKEN` only when you are ready.
+
+## Run locally
 
 ```sh
 npm install
-npx wrangler d1 create whatsapp-crm-lite          # put the database_id into wrangler.toml
-npm run db:migrate
-npx wrangler secret put META_APP_SECRET            # Meta app > Settings > Basic > App secret
-npx wrangler secret put WEBHOOK_VERIFY_TOKEN       # any long random string
-npx wrangler secret put WHATSAPP_ACCESS_TOKEN      # optional, for attachment preview (system user token)
-npx wrangler secret put DDOTSJOBS_IMPORT_TOKEN     # shared with ddotsjobs.com's import endpoint
-# set ALLOWED_PHONE_NUMBER_IDS (and optionally ALLOWED_WABA_IDS) in wrangler.toml [vars]
-npm run deploy
-node scripts/create-admin.mjs you@example.com 'a-long-password' admin
-npx wrangler d1 execute whatsapp-crm-lite --remote --command "<printed SQL>"
+cp .env.example .env
+npm run build
+npm run create-admin -- you@example.com a-long-password admin   # also creates/migrates data/crm.sqlite
+npm start                                                       # http://localhost:8787  (API docs: /docs)
+node scripts/send-test-message.mjs "Hello, I need a quote" AE.1 # fake incoming WhatsApp message
 ```
 
-Then in the Meta app: WhatsApp > Configuration > Webhook URL `https://<worker>/webhook`, verify token = `WEBHOOK_VERIFY_TOKEN`, subscribe to `messages`. Start with Meta's test number; use a dedicated intake number for production. Do not migrate your existing WhatsApp Business App number just to test this.
+Settings live in `.env` (see `.env.example`). Pipeline stages are set by `STAGES`. Database migrations run automatically on start (`npm run migrate` runs them by hand).
 
-## Adding another website
+**Next steps for larger teams (not done yet):** Postgres instead of SQLite, Redis for the job queue and multi-instance WebSockets, and a React front end.
 
-Implement the import endpoint in [docs/INTEGRATION.md](docs/INTEGRATION.md) on that site, add an entry to `PUBLISH_TARGETS`, and store its token with `wrangler secret put`. Admins pick the target per submission.
+## Deploy on a VPS
+
+See [docs/DEPLOY.md](docs/DEPLOY.md): Docker Compose with Caddy for automatic HTTPS on your domain, plus backups and updates.
+
+## Connect real WhatsApp (later)
+
+Create a Meta developer app with the WhatsApp product, set `META_APP_SECRET`, `WEBHOOK_VERIFY_TOKEN`, `ALLOWED_PHONE_NUMBER_IDS` (and optionally `WHATSAPP_ACCESS_TOKEN` for media), and point the webhook to `https://<host>/webhook`, subscribed to `messages`. A public HTTPS host is needed for this step.
 
 ## Tests
 
-`npm test` (extraction, signatures, passwords) and `npm run e2e` (runs the Worker locally and checks signatures, allowlist, duplicate and concurrent deliveries, BSUID-only senders, login, and single publish under double approval against a mock site).
-
-## Not in v1
-
-Replies to employers, OCR/AI, group collection, CV handling, automatic publishing, per-sender rate limits. Add a privacy notice entry for WhatsApp intake and decide retention for rejected posts before launch.
+`npm test` covers the crypto unit tests. `npm run e2e` starts the app locally and checks signatures, allowlist, duplicate and concurrent delivery, contacts without a phone number, unread tracking, filters, tags, roles and blocking.

@@ -1,5 +1,5 @@
-import { Env, json } from "./env";
-import { randomToken, sha256, verifyPassword } from "./crypto";
+import { Env, json } from "./env.js";
+import { randomToken, sha256, verifyPassword } from "./crypto.js";
 
 export interface User { id: number; email: string; role: "reviewer" | "admin" }
 const COOKIE = "wcl_session";

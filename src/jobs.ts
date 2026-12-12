@@ -66,6 +66,7 @@ export async function jobsApi(req: Request, env: Env, user: User, path: string[]
   if (user.role !== "admin") return json({ error: "forbidden" }, 403);
   const b = M === "GET" ? {} : (((await req.json().catch(() => ({}))) ?? {}) as Record<string, any>);
 
+  if (idStr === "summary" && M === "GET") return json({ pending: (await db.prepare("SELECT COUNT(*) AS n FROM job_posts WHERE status = 'pending'").first<any>())?.n ?? 0 });
   if (!idStr && M === "GET") {
     const st = q.get("status") || "pending";
     const rows = (await db.prepare(`SELECT j.*, c.name AS contact_name, c.phone AS contact_phone, c.company AS contact_company FROM job_posts j JOIN contacts c ON c.id = j.contact_id

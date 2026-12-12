@@ -316,6 +316,7 @@ try {
   // ---- Job post intake (waiting list) ----
   assert.equal((await agent("jobs")).status, 403, "waiting list is admin-only");
   assert.deepEqual((await api("jobs")).body.intake_numbers, [], "no intake number by default");
+  assert.equal((await api("jobs/summary")).body.pending, 0);
   await api("settings", "PUT", { job_intake_numbers: "PN2", job_ack_message: "Thanks, your job post is under review." });
   const jcon = (await api("connectors", "POST", { name: "jobsite", url: "http://127.0.0.1:8798/jobs", events: "job.approved" })).body;
   assert.ok(jcon.secret, "job connector created");
@@ -328,6 +329,7 @@ try {
   assert.equal(jp.title, "Accountant"); assert.equal(jp.company, "Gulf Traders LLC"); assert.equal(jp.location, "Dubai");
   assert.equal(jp.salary, "AED 5,000 - 6,000"); assert.equal(jp.email, "hr@gulftraders.example");
   assert.ok(jp.raw_text.includes("Job flyer") && jp.attachments.length === 1, "image attached to post");
+  assert.equal((await api("jobs/summary")).body.pending, 1, "pending count for admin alert");
   const jc = (await api(`contacts/${jp.contact_id}`)).body;
   assert.ok(jc.messages.some((m) => m.direction === "out" && m.body === "Thanks, your job post is under review."), "thank-you reply (simulated)");
   assert.equal((await api(`jobs/${jp.id}/request-details`, "POST", {})).status, 400, "details request needs text");

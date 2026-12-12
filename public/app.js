@@ -2,7 +2,7 @@
 const $ = (s, r = document) => r.querySelector(s);
 const app = $("#app");
 const defaults = { assigned: "", stage: "", tag: "", unread: "", q: "", status: "open", followup: "", number: "", waiting: "" };
-let sock = null, presence = {};
+let sock = null, presence = {}, pendingJobs = -1;
 const showPresence = () => { const b = $("#viewing"); if (!b) return; const o = (presence[sel] || []).filter((e) => e !== me.email); b.textContent = o.length ? "👀 Also viewing: " + o.map((e) => e.split("@")[0]).join(", ") : ""; };
 let me = null, sel = null, lastUnread = -1, filters = { ...defaults };
 
@@ -46,7 +46,7 @@ const PAGES = [["home", "🏠", "Home"], ["inbox", "💬", "Inbox"], ["contacts"
 function go(name) { page = name; renderNav(); ({ jobs, home, inbox, contacts, pipeline, dashboard, reports, broadcasts, automation, tasks, orders, search, tools, audit, settings })[name](); }
 function renderNav() {
   $("#nav").replaceChildren(...PAGES.filter((p) => !p[3] || me.role === "admin").map(([id, ico, label]) =>
-    el("button", { class: page === id ? "on" : "", onclick: () => go(id) }, el("span", { class: "ico" }, ico), el("span", { class: "lbl" }, label), id === "inbox" && lastUnread > 0 ? el("span", { class: "count" }, lastUnread) : null)));
+    el("button", { class: page === id ? "on" : "", onclick: () => go(id) }, el("span", { class: "ico" }, ico), el("span", { class: "lbl" }, label), id === "inbox" && lastUnread > 0 ? el("span", { class: "count" }, lastUnread) : id === "jobs" && pendingJobs > 0 ? el("span", { class: "count" }, pendingJobs) : null)));
 }
 async function start() {
   await loadMe();
@@ -202,7 +202,13 @@ async function poll() {
     document.title = `(${n}) WhatsApp CRM`;
     if ("Notification" in window && Notification.permission === "granted" && document.hidden) new Notification("New WhatsApp message", { body: body.items[0]?.preview || "" });
   } else if (!n) document.title = "WhatsApp CRM";
-  lastUnread = n; if (me) renderNav();
+  lastUnread = n;
+  if (me.role === "admin") { // alert admins about new job posts waiting for review
+    const j = (await api("jobs/summary")).body.pending ?? 0;
+    if (pendingJobs >= 0 && j > pendingJobs) { toast(`📥 New job post waiting for review (${j} waiting)`); if ("Notification" in window && Notification.permission === "granted") new Notification("New job post to review", { body: `${j} waiting on the Job waiting list` }); if (page === "jobs") jobs(); }
+    pendingJobs = j;
+  }
+  if (me) renderNav();
   if ($("#list")) { loadList(); if (sel && !document.hidden) refreshThread(); }
 }
 async function refreshThread() { const t = $("#thread textarea"); if (!t || !t.value) openContact(sel); }

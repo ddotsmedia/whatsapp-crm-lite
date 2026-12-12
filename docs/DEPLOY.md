@@ -28,6 +28,16 @@ ssh root@YOUR_VPS_IP "cd /opt/whatsapp-crm && docker compose exec app node dist/
 
 Open `https://crm.yourdomain.com`. The first visit can take a few seconds while the certificate is issued.
 
+## 2b. Shared VPS (other sites already use ports 80/443)
+
+Don't run Caddy. Use `docker-compose.vps.yml`: the app listens only on `127.0.0.1:CRM_PORT`, a free local port you check first with `ss -ltnp`. Add `CRM_PORT=8790` (or whichever port is free) to `.env.production`. Then:
+
+```powershell
+.\scripts\deploy.ps1 -Server root@SERVER_IP -Dir /opt/ddotscrm -Compose docker-compose.vps.yml
+```
+
+Add the nginx site from `deploy/nginx-ddotscar.conf`, using the same port. Then run `nginx -t && systemctl reload nginx` and `certbot --nginx -d ddotscar.com -d www.ddotscar.com`. The container is capped at 512 MB RAM and 1 CPU. On the VPS, the script removes only dangling images and doesn't touch other projects' images or build cache.
+
 ## 3. Connect WhatsApp (Meta)
 
 In your Meta developer app, open WhatsApp, then Configuration:

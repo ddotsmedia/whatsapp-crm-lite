@@ -1,0 +1,32 @@
+# For a VPS that already runs other sites behind its own web server (nginx/Apache).
+# No Caddy and no ports 80/443 here: the app listens only on 127.0.0.1:${CRM_PORT}, and the
+# existing web server proxies the domain to it (see deploy/nginx-ddotscar.conf).
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  app:
+    image: whatsapp-crm-lite:latest   # built on the PC and loaded by scripts/deploy.ps1, never built here
+    pull_policy: never
+    container_name: whatsapp-crm
+    restart: unless-stopped
+    logging: *logging
+    env_file: .env
+    environment:
+      HOST: 0.0.0.0
+      PORT: 8787
+      DATABASE_PATH: /app/data/crm.sqlite
+      TRUST_PROXY: "1"
+    ports:
+      - "127.0.0.1:${CRM_PORT:?Set CRM_PORT in .env to a free port}:8787"
+    volumes:
+      - crm-data:/app/data
+      - ./backups:/app/backups
+    mem_limit: 512m
+    cpus: 1.0
+
+volumes:
+  crm-data:

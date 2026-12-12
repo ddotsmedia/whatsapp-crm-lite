@@ -3,7 +3,7 @@ import { User } from "./auth";
 import { upsertContact } from "./connectors";
 import { usage, sendToContact } from "./send";
 
-const CSV_COLS = ["id", "phone", "name", "email", "company", "stage", "tags", "assigned_to", "opted_in", "opted_out", "notes", "last_message_at", "created_at"];
+const CSV_COLS = ["id", "phone", "name", "email", "company", "stage", "tags", "assigned_to", "opted_in", "opted_out", "notes", "custom_json", "last_message_at", "created_at"];
 const cell = (v: unknown) => { const s = v == null ? "" : String(v); return /^[=+\-@\t\r]/.test(s) ? `"'${s.replace(/"/g, '""')}"` : /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
 
 export function parseCsv(text: string): Record<string, string>[] {
@@ -26,7 +26,8 @@ export function parseCsv(text: string): Record<string, string>[] {
 export async function getSettings(env: Env): Promise<Record<string, string>> {
   const { results } = await env.DB.prepare("SELECT key, value FROM settings").all<any>();
   return { away_enabled: "0", away_message: "Thanks for your message! We're currently closed and will reply during business hours.",
-    hours_start: "09:00", hours_end: "18:00", work_days: "1,2,3,4,5,6", tz_offset_minutes: "240", ...Object.fromEntries(results.map((r) => [r.key, r.value])) };
+    hours_start: "09:00", hours_end: "18:00", work_days: "1,2,3,4,5,6", tz_offset_minutes: "240",
+    auto_assign: "0", assign_roles: "all", csat_enabled: "0", csat_question: "Thanks for contacting us! How did we do?", custom_fields: "", ...Object.fromEntries(results.map((r) => [r.key, r.value])) };
 }
 export function isOpen(s: Record<string, string>, now = new Date()) {
   const local = new Date(now.getTime() + Number(s.tz_offset_minutes || 0) * 60000);
@@ -59,11 +60,13 @@ export async function extraApi(req: Request, env: Env, user: User, path: string[
     ]);
     const stages = await db.prepare("SELECT stage, COUNT(*) AS n FROM contacts GROUP BY stage").all();
     const agents = await db.prepare(`SELECT u.email, COUNT(c.id) AS assigned, SUM(c.closed = 0) AS open,
-        (SELECT COUNT(*) FROM messages m WHERE m.sent_by = u.id AND m.created_at >= date('now','-6 days')) AS replies_week
+        (SELECT COUNT(*) FROM messages m WHERE m.sent_by = u.id AND m.created_at >= date('now','-6 days')) AS replies_week,
+        (SELECT ROUND(100.0 * SUM(rating = 3) / COUNT(*)) FROM csat WHERE agent_id = u.id AND created_at >= date('now','-29 days')) AS csat_good_pct
       FROM admin_users u LEFT JOIN contacts c ON c.assigned_to = u.id WHERE u.disabled = 0 GROUP BY u.id ORDER BY u.email`).all();
     const daily = await db.prepare(`SELECT date(created_at) AS day, SUM(direction = 'in') AS received, SUM(direction = 'out') AS sent FROM messages
       WHERE created_at >= date('now','-13 days') GROUP BY day ORDER BY day`).all();
-    return json({ contacts, messages: msgs, ...resp, stages: stages.results, agents: agents.results, daily: daily.results, usage: await usage(env) });
+    const csat = await one(`SELECT COUNT(*) AS responses, ROUND(100.0 * SUM(rating = 3) / MAX(COUNT(*), 1)) AS good_pct, SUM(rating = 1) AS bad FROM csat WHERE created_at >= date('now','-29 days')`);
+    return json({ contacts, messages: msgs, ...resp, csat, stages: stages.results, agents: agents.results, daily: daily.results, usage: await usage(env) });
   }
 
   if (res === "export" && a === "contacts.csv" && M === "GET") {
@@ -91,7 +94,7 @@ export async function extraApi(req: Request, env: Env, user: User, path: string[
     if (M === "PUT") {
       if (!isAdmin) return json({ error: "forbidden" }, 403);
       const b = ((await req.json().catch(() => ({}))) ?? {}) as Record<string, any>;
-      const allowed = ["away_enabled", "away_message", "hours_start", "hours_end", "work_days", "tz_offset_minutes"];
+      const allowed = ["away_enabled", "away_message", "hours_start", "hours_end", "work_days", "tz_offset_minutes", "auto_assign", "assign_roles", "csat_enabled", "csat_question", "custom_fields"];
       const stmts = allowed.filter((k) => k in b).map((k) => db.prepare("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(k, String(b[k]).slice(0, 1000)));
       if (stmts.length) await db.batch(stmts);
       return json({ ok: true });

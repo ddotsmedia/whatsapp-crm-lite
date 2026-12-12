@@ -3,6 +3,7 @@ import { verifyMetaSignature } from "./crypto";
 import { emit } from "./connectors";
 import { maybeAutoReply } from "./extra";
 import { keywordReply } from "./auto";
+import { autoAssign, recordCsat } from "./engage";
 
 const MAX_BODY = 1_000_000;
 
@@ -114,6 +115,8 @@ async function saveMessage(env: Env, pnid: string, waUser: string, m: any, c: an
   if (!inserted || !contactId) return; // duplicate delivery
   if (!alias && res[1].meta.changes && !(await db.prepare("SELECT 1 FROM messages WHERE contact_id = ? AND direction = 'in' LIMIT 1 OFFSET 1").bind(contactId).first()))
     await emit(env, ctx, "contact.created", { contact_id: contactId });
+  if (await recordCsat(env, contactId, m)) return;
+  await autoAssign(env, contactId);
   await emit(env, ctx, "message.received", { contact_id: contactId, wa_message_id: m.id, type: m.type, body });
   if (optOut === null && !(await keywordReply(env, contactId, body, ctx))) await maybeAutoReply(env, contactId, ctx);
 }

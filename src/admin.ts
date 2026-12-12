@@ -5,6 +5,7 @@ import { sendToContact, inWindow } from "./send";
 import { emit, integrationsApi } from "./connectors";
 import { extraApi } from "./extra";
 import { autoApi, numbers } from "./auto";
+import { customFields, sendCsat } from "./engage";
 
 const CONTACT_FIELDS = ["name", "email", "company", "notes", "stage", "assigned_to", "blocked", "closed", "follow_up_at", "opted_in"] as const;
 
@@ -20,7 +21,7 @@ export async function adminApi(req: Request, env: Env, user: User, path: string[
   if (res === "me" && M === "GET") {
     const users = await db.prepare("SELECT id, email, role, disabled FROM admin_users ORDER BY email").all();
     const tags = await db.prepare("SELECT id, name, color FROM tags ORDER BY name").all();
-    return json({ ...user, stages, users: users.results, tags: tags.results, numbers: numbers(env) });
+    return json({ ...user, stages, users: users.results, tags: tags.results, numbers: numbers(env), custom_fields: await customFields(env) });
   }
 
   // ---- Inbox: conversations (one per contact) with search and filters ----
@@ -64,11 +65,19 @@ export async function adminApi(req: Request, env: Env, user: User, path: string[
       const act = await db.prepare("SELECT user_email, action, detail, created_at FROM activity WHERE contact_id = ? ORDER BY id DESC LIMIT 50").bind(id).all();
       const last = msgs.results.at(-1)?.id ?? 0;
       if (last > c.last_read_message_id) await db.prepare("UPDATE contacts SET last_read_message_id = MAX(last_read_message_id, ?) WHERE id = ?").bind(last, id).run();
-      return json({ contact: c, window_open: inWindow(c), messages: msgs.results, tag_ids: tags.results.map((t) => t.tag_id), activity: act.results });
+      const notes = await db.prepare("SELECT id, user_email, body, created_at FROM internal_notes WHERE contact_id = ? ORDER BY id DESC LIMIT 100").bind(id).all();
+      const csat = await db.prepare("SELECT rating, created_at FROM csat WHERE contact_id = ? ORDER BY id DESC LIMIT 5").bind(id).all();
+      return json({ contact: c, notes: notes.results, csat: csat.results, window_open: inWindow(c), messages: msgs.results, tag_ids: tags.results.map((t) => t.tag_id), activity: act.results });
     }
 
     if (!sub && M === "PATCH") {
       const b = await body();
+      if (b.custom && typeof b.custom === "object") {
+        const allowed = await customFields(env);
+        const patch = Object.fromEntries(Object.entries(b.custom).filter(([k]) => allowed.includes(k)).map(([k, v]) => [k, v === "" || v == null ? null : String(v).slice(0, 500)]));
+        await db.batch([db.prepare("UPDATE contacts SET custom_json = json_patch(custom_json, ?) WHERE id = ?").bind(JSON.stringify(patch), id), log(db, id, user, "update", { custom: patch })]);
+        if (!CONTACT_FIELDS.some((k) => k in b)) return json({ ok: true });
+      }
       const keys = CONTACT_FIELDS.filter((k) => k in b && (k !== "blocked" || isAdmin));
       if (!keys.length) return json({ error: "nothing_to_update" }, 400);
       if ("stage" in b && !stages.includes(b.stage)) return json({ error: "bad_stage" }, 400);
@@ -83,14 +92,24 @@ export async function adminApi(req: Request, env: Env, user: User, path: string[
         db.prepare(`UPDATE contacts SET ${keys.map((k, i) => `${k} = ?${i + 2}`).join(", ")} WHERE id = ?1`).bind(id, ...vals),
         log(db, id, user, "update", Object.fromEntries(keys.map((k, i) => [k, k === "notes" ? "(edited)" : vals[i]]))),
       ]);
-      if (ctx) await emit(env, ctx, "contact.updated", { contact_id: id, changed: keys });
+      if (keys.includes("closed") && b.closed && !c.closed) await sendCsat(env, id, ctx);
+      await emit(env, ctx, "contact.updated", { contact_id: id, changed: keys });
       return json({ ok: true });
     }
 
     if (sub === "messages" && M === "POST") {
       const b = await body();
-      const r = await sendToContact(env, id, b.template_id ? { template_id: Number(b.template_id), params: b.params } : { text: b.text }, { userId: user.id, label: user.email }, undefined, ctx);
+      const out = b.template_id ? { template_id: Number(b.template_id), params: b.params } : Array.isArray(b.options) && b.options.length ? { interactive: b.text, options: b.options } : { text: b.text };
+      const r = await sendToContact(env, id, out, { userId: user.id, label: user.email }, undefined, ctx);
       return json(r, r.ok ? 200 : 422);
+    }
+
+    if (sub === "notes" && M === "POST") {
+      const b = await body();
+      const text = String(b.body ?? "").trim().slice(0, 5000);
+      if (!text) return json({ error: "Note is empty" }, 400);
+      await db.prepare("INSERT INTO internal_notes (contact_id, user_email, body) VALUES (?, ?, ?)").bind(id, user.email, text).run();
+      return json({ ok: true });
     }
 
     if (sub === "tags" && M === "POST") {

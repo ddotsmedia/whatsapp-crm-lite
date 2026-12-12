@@ -20,3 +20,4 @@ button.primary{background:#128c7e;color:#fff;border-color:#128c7e}button.danger{
 .tag{display:inline-block;padding:1px 7px;border-radius:9px;color:#fff;font-size:11px;margin:1px 3px 1px 0}.tag button{border:0;background:none;color:#fff;padding:0 0 0 4px}
 .muted{color:#777;font-size:12px}.err{color:#b00020}.pad{padding:10px}table{width:100%;border-collapse:collapse}td,th{padding:6px;border-bottom:1px solid #eee;text-align:left}
 img.att{max-width:100%;border-radius:4px}.row{display:flex;gap:6px;align-items:center}
+.bubble.note{margin:6px auto;background:#fff8c5;border:1px dashed #d4b106;max-width:80%}

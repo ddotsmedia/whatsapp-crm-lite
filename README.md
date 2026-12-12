@@ -20,6 +20,8 @@ Runs as a Cloudflare-Workers-style app (D1/SQLite) and can run entirely on your 
 
 **Round 2 (done):** Send images and files from the inbox (uploaded to Meta in live mode; type and size limits enforced). Keyword auto-replies (contains or exact match, with hit counts). Scheduled messages with a cancel option. Saved filter views for each user. Multiple WhatsApp numbers, labelled with `NUMBER_LABELS` and filterable in the inbox.
 
+**Round 3 (done):** WhatsApp reply buttons (up to 3) and lists (up to 10). Automatic assignment of new conversations to the least busy person. Custom contact fields, editable in the side panel and mapped from CSV columns of the same name. A Good / Okay / Bad satisfaction survey when a chat is marked done, with ratings shown on the dashboard and per agent. Internal team notes shown inside the conversation.
+
 **Sending is simulated by default** (`SEND_MODE = "simulate"`). Replies are recorded but never sent to Meta, so nothing is delivered or billed. Set `SEND_MODE = "live"` with a `WHATSAPP_ACCESS_TOKEN` only when you are ready.
 
 ## Run locally

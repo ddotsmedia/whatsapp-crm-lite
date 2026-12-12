@@ -1,7 +1,7 @@
 import { Env } from "./env";
 import { emit } from "./connectors";
 
-export type Outbound = { text: string } | { template_id: number; params?: string[] } | { media: File; caption?: string };
+export type Outbound = { text: string } | { template_id: number; params?: string[] } | { media: File; caption?: string } | { interactive: string; options: string[]; ids?: string[] };
 export interface SendResult { ok: boolean; status: string; error?: string; id?: number }
 
 // WhatsApp Cloud API limits per media type.
@@ -45,6 +45,17 @@ export async function sendToContact(env: Env, contactId: number, out: Outbound, 
     const kind = MEDIA_TYPES[file.type][0], caption = String(out.caption ?? "").slice(0, 1024);
     body = caption;
     payload = { type: kind, [kind]: { ...(kind !== "audio" && caption ? { caption } : {}), ...(kind === "document" ? { filename: safeName(file.name) } : {}) } };
+  } else if ("interactive" in out) {
+    body = String(out.interactive ?? "").trim().slice(0, 1024);
+    const opts = (out.options ?? []).map((o) => String(o).trim()).filter(Boolean).slice(0, 10);
+    if (!body || !opts.length) return { ok: false, status: "error", error: "Text and at least one option are required" };
+    if (!inWindow(c)) return { ok: false, status: "error", error: "Outside the 24-hour window: use a template" };
+    const ids = opts.map((_, i) => out.ids?.[i] ?? `opt_${i + 1}`);
+    // Up to 3 options -> reply buttons (20 chars); more -> list (24 chars per row).
+    payload = opts.length <= 3
+      ? { type: "interactive", interactive: { type: "button", body: { text: body }, action: { buttons: opts.map((t, i) => ({ type: "reply", reply: { id: ids[i], title: t.slice(0, 20) } })) } } }
+      : { type: "interactive", interactive: { type: "list", body: { text: body }, action: { button: "Choose", sections: [{ title: "Options", rows: opts.map((t, i) => ({ id: ids[i], title: t.slice(0, 24) })) }] } } };
+    body += "\n" + opts.map((o) => `[${o}]`).join(" ");
   } else if ("text" in out) {
     body = String(out.text ?? "").trim().slice(0, 4096);
     if (!body) return { ok: false, status: "error", error: "Message is empty" };

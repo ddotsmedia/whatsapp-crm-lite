@@ -83,7 +83,8 @@ async function openContact(id) {
   const { body: d } = await api(`contacts/${id}`);
   const c = d.contact;
   document.querySelectorAll(".conv").forEach((x) => x.classList.remove("sel"));
-  const msgs = el("div", { class: "msgs" }, d.messages.map((m) => el("div", { class: "bubble " + m.direction },
+  const items = [...d.messages, ...d.notes.map((n) => ({ ...n, note: true, sent_at: n.created_at + "Z" }))].sort((a, b) => Date.parse(a.sent_at) - Date.parse(b.sent_at));
+  const msgs = el("div", { class: "msgs" }, items.map((m) => m.note ? el("div", { class: "bubble note" }, el("b", {}, "Internal note · " + m.user_email.split("@")[0]), el("div", {}, m.body), el("small", {}, when(m.sent_at))) : el("div", { class: "bubble " + m.direction },
     m.has_media ? (/^image\//.test(m.media_mime) ? el("img", { class: "att", src: `/api/messages/${m.id}/media`, alt: "image" }) : el("a", { href: `/api/messages/${m.id}/media`, target: "_blank", rel: "noopener" }, "📎 " + (m.media_filename || m.media_mime))) : null,
     !m.has_media && m.media_filename ? el("div", {}, "📎 " + m.media_filename) : null,
     m.body ? el("div", {}, m.body) : !m.has_media && !m.media_filename ? el("em", { class: "muted" }, `[${m.type}]`) : null,
@@ -100,7 +101,10 @@ async function openContact(id) {
     el("label", {}, "Assigned to", el("select", { onchange: (e) => save({ assigned_to: e.target.value }) }, opt("", "Unassigned", c.assigned_to), me.users.filter((u) => !u.disabled).map((u) => opt(u.id, u.email, c.assigned_to)))),
     el("label", {}, "Tags"), el("div", {}, d.tag_ids.map((tid) => me.tags.find((t) => t.id === tid)).filter(Boolean).map((t) => tagEl(t, async () => { await api(`contacts/${id}/tags/${t.id}`, { method: "DELETE" }); openContact(id); loadList(); }))),
     tagInput, el("datalist", { id: "taglist" }, me.tags.map((t) => el("option", { value: t.name }))),
-    field("name", "Name"), field("company", "Company"), field("email", "Email"), field("notes", "Private notes", "textarea"),
+    field("name", "Name"), field("company", "Company"), field("email", "Email"),
+    me.custom_fields.map((k) => { const cur = JSON.parse(c.custom_json || "{}")[k] ?? ""; return el("label", {}, k, el("input", { value: cur, onchange: (e) => save({ custom: { [k]: e.target.value } }) })); }),
+    field("notes", "Private notes", "textarea"),
+    d.csat.length ? el("p", { class: "muted" }, "Survey: " + d.csat.map((x) => ["", "😞 Bad", "😐 Okay", "😊 Good"][x.rating]).join(", ")) : null,
     el("p", { class: "row" }, el("button", { class: c.closed ? "" : "primary", onclick: () => save({ closed: !c.closed }) }, c.closed ? "Reopen" : "Mark done"),
       me.role === "admin" && el("button", { class: c.blocked ? "" : "danger", onclick: () => save({ blocked: !c.blocked }) }, c.blocked ? "Unblock" : "Block")),
     el("label", {}, "Follow-up date", el("input", { type: "date", value: c.follow_up_at ?? "", onchange: (e) => save({ follow_up_at: e.target.value }) })),
@@ -132,13 +136,19 @@ function composer(id, d) {
     const r = await fetch(`/api/contacts/${id}/media`, { method: "POST", body: fd, headers: { "x-requested-with": "crm" } });
     const b = await r.json().catch(() => ({})); r.ok ? openContact(id) : (status.textContent = b.error || "Failed");
   };
+  if (!d.window_open) box.append(el("div", { class: "row" }, el("input", { id: "noteonly", placeholder: "Internal note for your team", style: "flex:1" }),
+    el("button", { onclick: async () => { const r = await send(`contacts/${id}/notes`, { body: $("#noteonly").value }); r.ok ? openContact(id) : (status.textContent = r.body.error); } }, "Add note")));
   if (d.contact.opted_out || d.contact.blocked) return box.append(el("span", { class: "muted" }, "Messaging disabled for this contact.")), box;
   if (d.window_open) {
-    const ta = el("textarea", { placeholder: "Type a reply (Ctrl+Enter to send)", style: "min-height:60px", onkeydown: (e) => { if (e.key === "Enter" && e.ctrlKey) go({ text: ta.value }); } });
+    const ta = el("textarea", { placeholder: "Type a reply (Ctrl+Enter to send)", style: "min-height:60px", onkeydown: (e) => { if (e.key === "Enter" && e.ctrlKey) go(payload()); } });
+    const optsIn = el("input", { placeholder: "Buttons: Yes, No, Maybe (optional, up to 10)", style: "flex:1" });
+    const payload = () => { const o = optsIn.value.split(",").map((x) => x.trim()).filter(Boolean); return o.length ? { text: ta.value, options: o } : { text: ta.value }; };
+    box.append(el("div", { class: "row" }, optsIn));
     box.append(ta, el("div", { class: "row" }, el("select", { style: "width:auto", onchange: (e) => { const q = me.quick.find((x) => x.id == e.target.value); if (q) ta.value += (ta.value ? "\n" : "") + q.body.replaceAll("{{name}}", d.contact.name || ""); e.target.value = ""; ta.focus(); } },
       opt("", "Quick reply…"), me.quick.map((q) => opt(q.id, q.title))),
       el("label", { class: "row", style: "margin:0;cursor:pointer", title: "Send image or file (text above becomes the caption)" }, "📎", el("input", { type: "file", style: "display:none", accept: "image/jpeg,image/png,application/pdf,.docx,.xlsx,.txt,audio/mpeg,audio/ogg,video/mp4", onchange: (e) => e.target.files[0] && upload(e.target.files[0]) })),
-      later, el("button", { class: "primary", onclick: () => go({ text: ta.value }) }, "Send"), status));
+      later, el("button", { class: "primary", onclick: () => go(payload()) }, "Send"),
+      el("button", { title: "Visible to your team only", onclick: async () => { const r = await send(`contacts/${id}/notes`, { body: ta.value }); r.ok ? openContact(id) : (status.textContent = r.body.error); } }, "Add note"), status));
   } else {
     const sel = el("select", { onchange: () => renderParams() }, opt("", "Choose an approved template…"), me.templates.map((t) => opt(t.id, `${t.name} (${t.language}, ${t.category})`)));
     const params = el("div");
@@ -172,15 +182,16 @@ async function dashboard() {
     el("div", { class: "row", style: "flex-wrap:wrap" }, tile("New contacts today", s.contacts.today), tile("New contacts 7 days", s.contacts.week), tile("Open conversations", s.contacts.open),
       tile("Follow-ups due", s.contacts.follow_ups_due), tile("Messages in (7d)", s.messages.received), tile("Messages out (7d)", s.messages.sent),
       tile("Avg first response", s.avg_first_response_min == null ? "–" : s.avg_first_response_min + " min"),
-      tile(`Sent this month${s.usage.live ? "" : " (simulated)"}`, `${s.usage.service}/${s.usage.service_limit}`), tile("Broadcast this month", `${s.usage.marketing}/${s.usage.marketing_limit}`)),
+      tile(`Sent this month${s.usage.live ? "" : " (simulated)"}`, `${s.usage.service}/${s.usage.service_limit}`), tile("Broadcast this month", `${s.usage.marketing}/${s.usage.marketing_limit}`),
+      tile("Satisfaction (30d)", s.csat.responses ? `${s.csat.good_pct}% good (${s.csat.responses})` : "–")),
     el("div", { class: "card" }, el("h3", {}, "Last 14 days"), el("div", { style: "display:flex;align-items:flex-end;gap:4px;height:120px" }, s.daily.map((d) =>
       el("div", { title: `${d.day}: ${d.received} in, ${d.sent} out`, style: "flex:1;display:flex;flex-direction:column;justify-content:flex-end" },
         el("div", { style: `height:${(d.sent / max) * 110}px;background:#25d366` }), el("div", { style: `height:${(d.received / max) * 110}px;background:#075e54` })))),
       el("p", { class: "muted" }, "Dark: received · Light: sent")),
     el("div", { class: "row", style: "align-items:flex-start" },
       el("div", { class: "card", style: "flex:1" }, el("h3", {}, "Pipeline"), el("table", {}, s.stages.map((x) => el("tr", {}, el("td", {}, x.stage), el("td", {}, x.n))))),
-      el("div", { class: "card", style: "flex:2" }, el("h3", {}, "Team"), el("table", {}, el("tr", {}, ["Agent", "Assigned", "Open", "Replies (7d)"].map((h) => el("th", {}, h))),
-        s.agents.map((a) => el("tr", {}, el("td", {}, a.email), el("td", {}, a.assigned), el("td", {}, a.open ?? 0), el("td", {}, a.replies_week)))))));
+      el("div", { class: "card", style: "flex:2" }, el("h3", {}, "Team"), el("table", {}, el("tr", {}, ["Agent", "Assigned", "Open", "Replies (7d)", "Good ratings"].map((h) => el("th", {}, h))),
+        s.agents.map((a) => el("tr", {}, el("td", {}, a.email), el("td", {}, a.assigned), el("td", {}, a.open ?? 0), el("td", {}, a.replies_week), el("td", {}, a.csat_good_pct == null ? "–" : a.csat_good_pct + "%")))))));
 }
 
 // ---------- Broadcasts (admin) ----------
@@ -220,6 +231,14 @@ async function settings() {
   const extra = [
     el("div", { class: "card" }, el("h3", {}, "Quick replies"), qr.map((q) => el("p", { class: "row" }, el("b", {}, q.title), el("span", { class: "muted", style: "flex:1" }, q.body), del_(`quick-replies/${q.id}`))),
       mini([el("input", { name: "title", placeholder: "Title", required: true, style: "width:180px" }), el("input", { name: "body", placeholder: "Text ({{name}} = contact name)", required: true, style: "flex:1" })], "quick-replies", "Add")),
+    el("div", { class: "card" }, el("h3", {}, "Assignment, survey and custom fields"), el("form", { onsubmit: async (e) => { e.preventDefault(); const d = Object.fromEntries(new FormData(e.target));
+        d.auto_assign = d.auto_assign ? "1" : "0"; d.csat_enabled = d.csat_enabled ? "1" : "0"; const r = await send("settings", d, "PUT"); r.ok ? (alert("Saved"), loadMe()) : alertErr(r); } },
+      el("label", { class: "row" }, el("input", { type: "checkbox", name: "auto_assign", checked: st.auto_assign === "1", style: "width:auto" }), "Automatically assign new conversations to the least busy person"),
+      el("label", {}, "Assign to", el("select", { name: "assign_roles" }, opt("all", "Everyone", st.assign_roles), opt("agents", "Agents only", st.assign_roles))),
+      el("label", { class: "row" }, el("input", { type: "checkbox", name: "csat_enabled", checked: st.csat_enabled === "1", style: "width:auto" }), "Send a Good / Okay / Bad survey when a conversation is marked done"),
+      el("label", {}, "Survey question", el("input", { name: "csat_question", value: st.csat_question })),
+      el("label", {}, "Custom contact fields (comma separated, e.g. City, Budget, Source)", el("input", { name: "custom_fields", value: st.custom_fields })),
+      el("button", { class: "primary" }, "Save"))),
     el("div", { class: "card" }, el("h3", {}, "Keyword auto-replies"), el("p", { class: "muted" }, "When an incoming message matches, the reply is sent automatically (first matching rule wins; replaces the away message)."),
       el("table", {}, rules.map((r) => el("tr", {}, el("td", {}, `${r.match}: "${r.keyword}"`), el("td", { class: "muted" }, r.reply), el("td", {}, `${r.hits} hits`),
         el("td", {}, el("button", { onclick: async () => { await send(`auto-rules/${r.id}`, { active: !r.active }, "PATCH"); settings(); } }, r.active ? "Pause" : "Resume"), " ", del_(`auto-rules/${r.id}`))))),

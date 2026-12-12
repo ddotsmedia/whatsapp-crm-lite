@@ -193,5 +193,31 @@ try {
   assert.equal((await api("views", "POST", { name: "My VIPs", query: "tag=1&assigned=me" })).status, 200);
   assert.equal((await api("views")).body[0].name, "My VIPs");
   assert.equal((await agent("views")).body.length, 0, "views are per user");
+
+  // ---- Round 3: buttons, auto-assign, custom fields, survey, notes ----
+  assert.equal((await api("settings", "PUT", { away_enabled: "0", auto_assign: "1", csat_enabled: "1", custom_fields: "City, Budget" })).status, 200);
+  await hook(evt("PN1", [text("wamid.30", "Hi there", { from_user_id: "AE.30" })], [{ user_id: "AE.30", profile: { name: "Round Three" } }]));
+  const r3 = (await api("contacts?q=Round")).body.items[0];
+  assert.ok(r3.assigned_to, "auto-assigned");
+  r = await api(`contacts/${r3.id}/messages`, "POST", { text: "Pick one", options: ["Sales", "Support"] });
+  assert.equal(r.status, 200);
+  let last = (await api(`contacts/${r3.id}`)).body.messages.at(-1);
+  assert.equal(last.type, "interactive"); assert.match(last.body, /\[Sales\] \[Support\]/);
+  assert.equal((await api(`contacts/${imp.id}/messages`, "POST", { text: "x", options: ["a"] })).status, 422, "buttons need open window");
+  assert.deepEqual((await api("me")).body.custom_fields, ["City", "Budget"]);
+  await api(`contacts/${r3.id}`, "PATCH", { custom: { City: "Dubai", Hacker: "x" } });
+  assert.deepEqual(JSON.parse((await api(`contacts/${r3.id}`)).body.contact.custom_json), { City: "Dubai" }, "only configured custom fields");
+  await api("import/contacts", "POST", { csv: "phone,name,budget\n971505556666,Custom Import,5000" });
+  assert.equal(JSON.parse((await api("contacts?q=Custom+Import")).body.items.length ? (await api(`contacts/${(await api("contacts?q=Custom")).body.items[0].id}`)).body.contact.custom_json : "{}").Budget, "5000", "CSV maps custom columns");
+  assert.equal((await api(`contacts/${r3.id}/notes`, "POST", { body: "VIP, call back Monday" })).status, 200);
+  assert.equal((await api(`contacts/${r3.id}`)).body.notes[0].body, "VIP, call back Monday");
+  await api(`contacts/${r3.id}`, "PATCH", { closed: true });
+  last = (await api(`contacts/${r3.id}`)).body.messages.at(-1);
+  assert.match(last.body, /How did we do\?/, "survey sent on done");
+  const btn = { id: "wamid.31", from_user_id: "AE.30", timestamp: String(Math.floor(Date.now() / 1000)), type: "interactive", interactive: { type: "button_reply", button_reply: { id: "csat_3", title: "Good" } } };
+  await hook(evt("PN1", [btn], [{ user_id: "AE.30" }]));
+  const after3 = (await api(`contacts/${r3.id}`)).body;
+  assert.deepEqual([after3.csat[0].rating, after3.contact.closed], [3, 1], "rating stored, chat stays done");
+  assert.equal((await api("stats")).body.csat.responses, 1);
   console.log("e2e: all checks passed");
 } finally { stop(); }

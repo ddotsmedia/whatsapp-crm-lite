@@ -2,6 +2,7 @@ import { Env, json, list } from "./env";
 import { User } from "./auth";
 import { randomToken, sha256 } from "./crypto";
 import { sendToContact } from "./send";
+import { customFields } from "./engage";
 
 export const EVENTS = ["message.received", "message.sent", "contact.created", "contact.updated"];
 const enc = new TextEncoder();
@@ -164,7 +165,7 @@ export async function publicApi(req: Request, env: Env, path: string[], ctx: Exe
   if (!idStr && M === "GET") {
     const q = new URL(req.url).searchParams;
     const like = `%${q.get("q") ?? ""}%`;
-    const { results } = await db.prepare(`SELECT c.id, c.name, c.phone, c.email, c.company, c.stage, c.opted_in, c.last_message_at,
+    const { results } = await db.prepare(`SELECT c.id, c.name, c.phone, c.email, c.company, c.stage, c.opted_in, c.custom_json, c.last_message_at,
         (SELECT group_concat(t.name) FROM contact_tags ct JOIN tags t ON t.id = ct.tag_id WHERE ct.contact_id = c.id) AS tags
       FROM contacts c WHERE (c.name LIKE ?1 OR c.phone LIKE ?1 OR c.email LIKE ?1) AND (?2 IS NULL OR c.stage = ?2)
       ORDER BY c.id DESC LIMIT 100 OFFSET ?3`).bind(like, q.get("stage"), Math.max(0, Number(q.get("offset")) || 0)).all();
@@ -206,6 +207,10 @@ export async function upsertContact(env: Env, b: Record<string, any>, by: string
       VALUES (?, ?, ?, ?, ?, ?, COALESCE(?, 'new'), COALESCE(?, 0), ?) RETURNING id`)
       .bind(pnid, phone, phone, s("name"), s("email"), s("company"), stage, optIn, s("notes", 5000)).first<any>()).id;
   }
+  const fields = await customFields(env);
+  const custom = Object.fromEntries(fields.filter((f) => b[f] != null && b[f] !== "" || b[f.toLowerCase()] != null && b[f.toLowerCase()] !== "")
+    .map((f) => [f, String(b[f] ?? b[f.toLowerCase()]).slice(0, 500)]));
+  if (Object.keys(custom).length) await env.DB.prepare("UPDATE contacts SET custom_json = json_patch(custom_json, ?) WHERE id = ?").bind(JSON.stringify(custom), cid).run();
   const tags = (Array.isArray(b.tags) ? b.tags : list(String(b.tags ?? "").replace(/;/g, ","))).map((t: string) => String(t).trim().slice(0, 40)).filter(Boolean);
   for (const t of tags) await env.DB.batch([
     env.DB.prepare("INSERT INTO tags (name) VALUES (?) ON CONFLICT(name) DO NOTHING").bind(t),

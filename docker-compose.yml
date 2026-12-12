@@ -1,9 +1,17 @@
 # Production stack: the CRM app + Caddy (automatic HTTPS from Let's Encrypt).
 # Usage on the VPS: cp deploy/.env.production.example .env && edit it, then: docker compose up -d --build
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   app:
     build: .
+    image: whatsapp-crm-lite:latest
     restart: unless-stopped
+    logging: *logging
     env_file: .env
     environment:
       HOST: 0.0.0.0
@@ -17,8 +25,9 @@ services:
       - "8787"
 
   caddy:
-    image: caddy:2
+    image: caddy:2-alpine
     restart: unless-stopped
+    logging: *logging
     depends_on:
       - app
     ports:

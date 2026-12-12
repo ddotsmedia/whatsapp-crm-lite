@@ -9,3 +9,12 @@ backups
 !.env.example
 .git
 test
+scripts
+docs
+deploy
+*.md
+.github
+.vscode
+coverage
+*.sqlite*
+*.log

@@ -1,6 +1,5 @@
 import { All, Controller, Get, Inject, Post, Req, Res } from "@nestjs/common";
 import { Throttle } from "@nestjs/throttler";
-import { ApiExcludeController } from "@nestjs/swagger";
 import type { Request as ExReq, Response as ExRes } from "express";
 import { ENV, ctx } from "./env.provider.js";
 import { toWebRequest, sendWebResponse } from "./bridge.js";
@@ -15,7 +14,6 @@ import { bus } from "./events.js";
 /** CSRF: session cookie is SameSite=Strict and mutations must be JSON or carry X-Requested-With (both force a CORS preflight). */
 const csrfOk = (r: Request) => ["GET", "DELETE", "HEAD"].includes(r.method) || (r.headers.get("content-type") ?? "").startsWith("application/json") || r.headers.get("x-requested-with") === "crm";
 
-@ApiExcludeController()
 @Controller()
 export class WebhookController {
   constructor(@Inject(ENV) private env: any) {}
@@ -30,7 +28,6 @@ export class WebhookController {
   health() { this.env.DB.prepare("SELECT 1").first(); return { ok: true, time: new Date().toISOString() }; }
 }
 
-@ApiExcludeController()
 @Controller("api")
 export class AuthController {
   constructor(@Inject(ENV) private env: any) {}
@@ -41,7 +38,6 @@ export class AuthController {
   async logout(@Req() req: ExReq, @Res() res: ExRes) { await sendWebResponse(res, await logout(await toWebRequest(req), this.env)); }
 }
 
-@ApiExcludeController()
 @Controller("api")
 export class AppApiController {
   constructor(@Inject(ENV) private env: any) {}

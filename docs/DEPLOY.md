@@ -41,13 +41,19 @@ On **Settings**, then Connectors, add your site's import URL with the event `job
 
 | Task | Command |
 | --- | --- |
-| Update to latest code | `git pull && docker compose up -d --build` (migrations run automatically) |
+| Update to latest code | `git pull && docker compose up -d --build && docker image prune -f && docker builder prune -f` (migrations run automatically; the prune steps delete old images and build cache so disk use stays flat) |
 | Logs | `docker compose logs -f app` |
 | Backup (safe while running) | `docker compose exec app node dist/cli.js backup /app/backups/crm-$(date +%F).sqlite` (file appears in `./backups`) |
 | Restore | `docker compose stop app`, copy the backup into the volume as `crm.sqlite`, `docker compose start app` |
 | Add a user | `docker compose exec app node dist/cli.js create-admin name@x.com 'password' agent` |
 
 Tip: add the backup command to a daily cron job and copy `./backups` off the server.
+
+## Keeping disk use small
+
+- The app image is built on `node:22-alpine` in two stages. Only compiled code and production dependencies (about 20 MB) are copied in; TypeScript, npm, tests, sources and docs are left out. Expect roughly **190 MB on disk**, or about 65 MB to download, plus about 50 MB for `caddy:2-alpine`.
+- Container logs are capped at 3 × 10 MB per service.
+- Check usage any time with `docker system df`. `docker system prune -f` removes stopped containers, unused images and build cache, but keeps your data volumes.
 
 ## Security notes
 

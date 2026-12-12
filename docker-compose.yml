@@ -1,5 +1,5 @@
 # Production stack: the CRM app + Caddy (automatic HTTPS from Let's Encrypt).
-# Usage on the VPS: cp deploy/.env.production.example .env && edit it, then: docker compose up -d --build
+# The VPS only needs this file, deploy/Caddyfile and .env. Deploy from your PC with scripts/deploy.ps1.
 x-logging: &logging
   driver: json-file
   options:
@@ -8,8 +8,9 @@ x-logging: &logging
 
 services:
   app:
-    build: .
+    # Built on your PC and loaded on the VPS by scripts/deploy.ps1 (never built on the VPS).
     image: whatsapp-crm-lite:latest
+    pull_policy: never
     restart: unless-stopped
     logging: *logging
     env_file: .env

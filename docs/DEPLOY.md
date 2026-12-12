@@ -9,15 +9,21 @@ This runs the CRM and Caddy, which gets and renews the HTTPS certificate automat
 - A domain or subdomain (for example `crm.yourdomain.com`) with an **A record** pointing to the VPS IP. If the VPS has IPv6, add an AAAA record too.
 - Ports **80 and 443** open in the firewall (`ufw allow 80,443/tcp && ufw allow 443/udp`).
 
-## 2. Install
+## 2. Install (the image is built on your PC, never on the VPS)
+
+On your **PC** (Docker Desktop running), in the repo folder:
+
+```powershell
+copy deploy\.env.production.example .env.production   # fill in DOMAIN, ACME_EMAIL and the WhatsApp values (this file is git-ignored)
+.\scripts\deploy.ps1 -Server root@YOUR_VPS_IP
+```
+
+The script builds the image on your PC and prints its size. It then uploads it gzip-compressed along with `docker-compose.yml`, `deploy/Caddyfile` and `.env`, starts it on the VPS, and deletes the upload, old images and build cache there. The VPS only holds `/opt/whatsapp-crm` (three small files and backups) plus one image version. The VPS needs only Docker (`curl -fsSL https://get.docker.com | sh`); no source code or Node.js is needed there.
+
+Create the first admin once:
 
 ```sh
-git clone https://github.com/ddotsmedia/whatsapp-crm-lite.git
-cd whatsapp-crm-lite
-cp deploy/.env.production.example .env
-nano .env            # set DOMAIN, ACME_EMAIL and the WhatsApp values; keep SEND_MODE=simulate at first
-docker compose up -d --build
-docker compose exec app node dist/cli.js create-admin you@yourdomain.com 'a-long-password-12+' admin
+ssh root@YOUR_VPS_IP "cd /opt/whatsapp-crm && docker compose exec app node dist/cli.js create-admin you@yourdomain.com 'a-long-password-12+' admin"
 ```
 
 Open `https://crm.yourdomain.com`. The first visit can take a few seconds while the certificate is issued.
@@ -41,7 +47,7 @@ On **Settings**, then Connectors, add your site's import URL with the event `job
 
 | Task | Command |
 | --- | --- |
-| Update to latest code | `git pull && docker compose up -d --build && docker image prune -f && docker builder prune -f` (migrations run automatically; the prune steps delete old images and build cache so disk use stays flat) |
+| Update to latest code | On your PC: `git pull` then `.\scripts\deploy.ps1 -Server root@YOUR_VPS_IP` (migrations run automatically; old images are pruned) |
 | Logs | `docker compose logs -f app` |
 | Backup (safe while running) | `docker compose exec app node dist/cli.js backup /app/backups/crm-$(date +%F).sqlite` (file appears in `./backups`) |
 | Restore | `docker compose stop app`, copy the backup into the volume as `crm.sqlite`, `docker compose start app` |

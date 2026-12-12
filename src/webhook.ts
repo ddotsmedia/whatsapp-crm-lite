@@ -106,7 +106,7 @@ async function saveMessage(env: Env, pnid: string, waUser: string, m: any, c: an
       ON CONFLICT(phone_number_id, wa_message_id) DO NOTHING`)
       .bind(pnid, m.id, String(m.type ?? "unknown").slice(0, 30), body, str(media.id) ?? null, str(media.mime_type) ?? null,
         str(media.filename) ?? null, sentAt, JSON.stringify(m).slice(0, 20000), key),
-    db.prepare(`UPDATE contacts SET last_message_at = MAX(COALESCE(last_message_at, ''), ?3), last_inbound_at = MAX(COALESCE(last_inbound_at, ''), ?3), closed = 0,
+    db.prepare(`UPDATE contacts SET last_message_at = MAX(COALESCE(last_message_at, ''), ?3), last_inbound_at = MAX(COALESCE(last_inbound_at, ''), ?3), closed = 0, snoozed_until = NULL,
         opted_out = COALESCE(?4, opted_out), opted_in = CASE WHEN ?4 = 1 THEN 0 ELSE opted_in END
       WHERE id = (${contactSql.replace("?10", "?2")}) RETURNING id`).bind(pnid, key, sentAt, optOut),
   );

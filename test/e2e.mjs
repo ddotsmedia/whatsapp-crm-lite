@@ -271,5 +271,46 @@ try {
   await api("contacts/bulk", "POST", { ids, action: "stage", value: "customer" });
   assert.equal((await api("contacts?stage=customer&status=all")).body.items.length, 3, "bulk stage");
   assert.equal((await api("contacts/bulk", "POST", { ids, action: "nope" })).status, 400);
+
+  // ---- Round 6: tasks, catalog + orders, pin, snooze, stars, search, audit, QR, broadcast stats ----
+  await hook(evt("PN1", [text("wamid.r6a", "Do you sell blue widgets?", { from_user_id: "AE.90" })], [{ user_id: "AE.90", profile: { name: "Round Six" } }]));
+  const r6 = (await api("contacts?q=Round%20Six")).body.items[0];
+  assert.ok(r6, "round 6 contact");
+  const t1 = await api("tasks", "POST", { title: "Call back about widgets", contact_id: r6.id, due_at: "2026-01-01" });
+  assert.equal(t1.status, 201); assert.equal((await api("tasks", "POST", { title: " " })).status, 400);
+  assert.equal((await api("tasks?mine=1")).body.some((t) => t.id === t1.body.id && t.contact_name === "Round Six"), true, "my tasks");
+  await api(`tasks/${t1.body.id}`, "PATCH", { done: true });
+  assert.equal((await api("tasks?mine=1")).body.some((t) => t.id === t1.body.id), false, "done task hidden from to-do");
+  assert.equal((await agent("products", "POST", { name: "X", price: 1 })).status, 403, "agents can't edit catalog");
+  const p1 = (await api("products", "POST", { name: "Blue widget", price: 12.5, sku: "BW" })).body;
+  assert.equal((await api("products", "POST", { name: "Bad", price: -1 })).status, 400);
+  const ord = await api("orders", "POST", { contact_id: r6.id, items: [{ product_id: p1.id, qty: 2 }], note: "Deliver Friday", send_summary: true });
+  assert.equal(ord.status, 201); assert.equal(ord.body.total, 25); assert.equal(ord.body.sent.status, "simulated", "order summary sent (simulated)");
+  assert.equal((await api("orders", "POST", { contact_id: r6.id, items: [] })).status, 400);
+  assert.equal((await api(`orders/${ord.body.id}`, "PATCH", { status: "teleported" })).status, 400);
+  assert.equal((await api(`orders/${ord.body.id}`, "PATCH", { status: "paid" })).status, 200);
+  assert.equal((await api(`orders?contact_id=${r6.id}`)).body[0].status, "paid");
+  let r6d = (await api(`contacts/${r6.id}`)).body;
+  assert.equal(r6d.contact.deal_value, 25, "order adds to deal value");
+  assert.ok(r6d.messages.some((m) => m.body?.startsWith(`Order #${ord.body.id}`)));
+  await api(`pin/${r6.id}`, "POST", { pinned: true });
+  assert.equal((await api("contacts?status=all")).body.items[0].id, r6.id, "pinned chat on top");
+  await api(`snooze/${r6.id}`, "POST", { until: new Date(Date.now() + 3600e3).toISOString() });
+  assert.equal((await api("contacts")).body.items.some((c) => c.id === r6.id), false, "snoozed hidden from open");
+  assert.equal((await api("contacts?status=snoozed")).body.items[0].id, r6.id, "snoozed filter");
+  await hook(evt("PN1", [text("wamid.r6b", "Any update?", { from_user_id: "AE.90" })], [{ user_id: "AE.90" }]));
+  assert.equal((await api("contacts")).body.items.some((c) => c.id === r6.id), true, "new message wakes a snoozed chat");
+  r6d = (await api(`contacts/${r6.id}`)).body;
+  const starId = r6d.messages.find((m) => m.direction === "in").id;
+  await api(`messages/${starId}/star`, "POST", { starred: true });
+  assert.equal((await api("starred")).body[0].id, starId, "starred list");
+  const hits = (await api("search?q=blue%20widg")).body;
+  assert.ok(hits.some((m) => m.contact_id === r6.id), "message search");
+  assert.equal((await api("search?q=100%25")).body.length, 0, "LIKE wildcards escaped");
+  assert.equal((await agent("audit")).status, 403);
+  assert.ok((await api("audit?action=order_created")).body.some((a) => a.contact_id === r6.id), "audit log");
+  const auditCsv = await fetch(BASE + "/api/audit?format=csv", { headers: { cookie: (await (await fetch(BASE + "/api/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: "admin@test.local", password: "long-test-password" }) })).headers.get("set-cookie")).split(";")[0] } });
+  assert.ok((await auditCsv.text()).startsWith("time,user,action"), "audit CSV");
+  assert.ok((await api("broadcasts")).body.every((b) => "delivered" in b && "read_count" in b && "replied" in b), "broadcast stats");
   console.log("e2e: all checks passed");
 } finally { stop(); }

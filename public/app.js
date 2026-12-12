@@ -2,6 +2,8 @@
 const $ = (s, r = document) => r.querySelector(s);
 const app = $("#app");
 const defaults = { assigned: "", stage: "", tag: "", unread: "", q: "", status: "open", followup: "", number: "", waiting: "" };
+let sock = null, presence = {};
+const showPresence = () => { const b = $("#viewing"); if (!b) return; const o = (presence[sel] || []).filter((e) => e !== me.email); b.textContent = o.length ? "👀 Also viewing: " + o.map((e) => e.split("@")[0]).join(", ") : ""; };
 let me = null, sel = null, lastUnread = -1, filters = { ...defaults };
 
 async function api(path, opts = {}) {
@@ -40,8 +42,8 @@ function showLogin() {
 async function loadMe() { me = (await api("me")).body; }
 let page = "home";
 const PAGES = [["home", "🏠", "Home"], ["inbox", "💬", "Inbox"], ["contacts", "👥", "Contacts"], ["pipeline", "🧭", "Pipeline"], ["dashboard", "📊", "Dashboard"], ["reports", "📈", "Reports"],
-  ["broadcasts", "📣", "Broadcasts", true], ["automation", "🤖", "Automation", true], ["tools", "🧰", "Tools"], ["settings", "⚙️", "Settings", true]];
-function go(name) { page = name; renderNav(); ({ home, inbox, contacts, pipeline, dashboard, reports, broadcasts, automation, tools, settings })[name](); }
+  ["broadcasts", "📣", "Broadcasts", true], ["automation", "🤖", "Automation", true], ["tasks", "✅", "Tasks"], ["orders", "🛒", "Orders"], ["search", "🔎", "Search"], ["tools", "🧰", "Tools"], ["audit", "📜", "Audit log", true], ["settings", "⚙️", "Settings", true]];
+function go(name) { page = name; renderNav(); ({ home, inbox, contacts, pipeline, dashboard, reports, broadcasts, automation, tasks, orders, search, tools, audit, settings })[name](); }
 function renderNav() {
   $("#nav").replaceChildren(...PAGES.filter((p) => !p[3] || me.role === "admin").map(([id, ico, label]) =>
     el("button", { class: page === id ? "on" : "", onclick: () => go(id) }, el("span", { class: "ico" }, ico), el("span", { class: "lbl" }, label), id === "inbox" && lastUnread > 0 ? el("span", { class: "count" }, lastUnread) : null)));
@@ -51,7 +53,7 @@ async function start() {
   [me.quick, me.templates, me.sequences] = await Promise.all(["quick-replies", "templates", "sequences"].map((p) => api(p).then((r) => (Array.isArray(r.body) ? r.body : []))));
   if ("Notification" in window && Notification.permission === "default") Notification.requestPermission();
   setInterval(poll, 60000); // fallback; live updates arrive over the socket
-  if (window.io) { let t; io({ path: "/realtime" }).on("inbox", () => { clearTimeout(t); t = setTimeout(poll, 200); }); }
+  if (window.io) { let t; sock = io({ path: "/realtime" }); sock.on("inbox", () => { clearTimeout(t); t = setTimeout(poll, 200); }); sock.on("presence", (p) => { presence = p; showPresence(); }); }
   $("#sidebar").hidden = false;
   $("#who").replaceChildren(el("div", { class: "row" }, avatar({ name: me.email }, "sm"), el("span", {}, me.email.split("@")[0], el("div", { style: "opacity:.7" }, me.role === "admin" ? "Admin" : "Agent"))),
     el("div", { class: "row" }, el("button", { title: "Dark mode", onclick: () => { document.body.classList.toggle("dark"); localStorage.dark = document.body.classList.contains("dark") ? "1" : ""; } }, "◐ Theme"),
@@ -69,7 +71,7 @@ async function inbox() {
     me.numbers.length > 1 && el("select", { name: "number" }, opt("", "All numbers", filters.number), me.numbers.map((n) => opt(n.id, n.label, filters.number))),
     el("select", { name: "stage" }, opt("", "All stages", filters.stage), me.stages.map((s) => opt(s, s, filters.stage))),
     el("select", { name: "tag" }, opt("", "All tags", filters.tag), me.tags.map((t) => opt(t.id, t.name, filters.tag))),
-    el("select", { name: "status" }, opt("open", "Open", filters.status), opt("closed", "Done", filters.status), opt("all", "Open + done", filters.status)),
+    el("select", { name: "status" }, opt("open", "Open", filters.status), opt("closed", "Done", filters.status), opt("all", "Open + done", filters.status), opt("snoozed", "Snoozed", filters.status)),
     el("label", {}, el("input", { type: "checkbox", name: "waiting", checked: filters.waiting === "1" }), `Waiting > ${me.sla_minutes || 30} min`),
     el("label", {}, el("input", { type: "checkbox", name: "followup", checked: filters.followup === "1" }), "Follow-up due"),
     el("label", {}, el("input", { type: "checkbox", name: "unread", checked: filters.unread === "1" }), "Unread only"),
@@ -87,7 +89,7 @@ async function loadList(offset = 0) {
   const { body } = await api("contacts?" + qs);
   const box = $("#list"); if (!box) return;
   const rows = body.items.map((c) => el("div", { class: "conv" + (c.id === sel ? " sel" : ""), onclick: () => openContact(c.id) }, avatar(c), el("div", { class: "body" },
-    el("b", {}, el("span", {}, c.name || c.phone || "@" + (c.username || "unknown")), c.unread ? el("span", { class: "badge" }, c.unread) : el("span", { class: "muted" }, when(c.last_message_at).split(",")[0])),
+    el("b", {}, el("span", {}, c.pinned ? "📌 " : "", c.snoozed_until && Date.parse(c.snoozed_until) > Date.now() ? "💤 " : "", c.name || c.phone || "@" + (c.username || "unknown")), c.unread ? el("span", { class: "badge" }, c.unread) : el("span", { class: "muted" }, when(c.last_message_at).split(",")[0])),
     el("div", { class: "preview" }, c.last_dir === "in" && !c.closed && Date.now() - Date.parse(c.last_inbound_at) > (me.sla_minutes || 30) * 60000 ? el("span", { class: "late" }, "waiting " + Math.round((Date.now() - Date.parse(c.last_inbound_at)) / 60000) + "m") : null, " ", c.preview || ""),
     el("div", { class: "muted" }, c.stage, c.assigned_to ? " · " + userName(c.assigned_to) : "", " ", (c.tag_ids || "").split(",").filter(Boolean).map((id) => me.tags.find((t) => t.id == id)).filter(Boolean).map((t) => tagEl(t))))));
   offset ? box.append(...rows) : box.replaceChildren(...rows);
@@ -105,11 +107,17 @@ async function openContact(id) {
     m.has_media ? (/^image\//.test(m.media_mime) ? el("img", { class: "att", src: `/api/messages/${m.id}/media`, alt: "image" }) : el("a", { href: `/api/messages/${m.id}/media`, target: "_blank", rel: "noopener" }, "📎 " + (m.media_filename || m.media_mime))) : null,
     !m.has_media && m.media_filename ? el("div", {}, "📎 " + m.media_filename) : null,
     m.body ? el("div", {}, m.body) : !m.has_media && !m.media_filename ? el("em", { class: "muted" }, `[${m.type}]`) : null,
+    el("button", { class: "star" + (m.starred ? " on" : ""), title: m.starred ? "Unstar" : "Star", onclick: async () => { await send(`messages/${m.id}/star`, { starred: !m.starred }); openContact(id); } }, m.starred ? "★" : "☆"),
     el("small", {}, new Date(m.sent_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }), m.sent_by ? " · " + m.sent_by.split("@")[0] : "", m.status === "simulated" ? " · simulated" : "", m.error ? " · " + m.error : "", m.direction === "out" ? tick(m.status) : null))));
   let lastDay = ""; [...msgs.children].forEach((b, i) => { const day = new Date(items[i].sent_at).toDateString(); if (day !== lastDay) { msgs.insertBefore(el("div", { class: "daysep" }, el("span", {}, day)), b); lastDay = day; } });
-  $("#thread").replaceChildren(el("div", { class: "thead" }, avatar(c), el("div", {}, el("b", {}, c.name || c.phone || "@" + c.username), el("div", { class: "muted" }, c.phone ? "+" + c.phone : "phone hidden", c.username ? " · @" + c.username : "", " · ", d.window_open ? "🟢 reply window open" : "⚪ window closed (templates only)"))),
+  $("#thread").replaceChildren(el("div", { class: "thead" }, avatar(c), el("div", {}, el("b", {}, c.name || c.phone || "@" + c.username), el("div", { class: "muted" }, c.phone ? "+" + c.phone : "phone hidden", c.username ? " · @" + c.username : "", " · ", d.window_open ? "🟢 reply window open" : "⚪ window closed (templates only)"), el("div", { id: "viewing", class: "late" })),
+      el("div", { class: "row", style: "margin-left:auto" }, el("button", { title: c.pinned ? "Unpin" : "Pin to top", onclick: async () => { await send(`pin/${id}`, { pinned: !c.pinned }); openContact(id); } }, c.pinned ? "📌 Unpin" : "📌 Pin"),
+        el("select", { title: "Snooze: hide until a new message or the time passes", onchange: async (e) => { const v = e.target.value; if (v === "") return; const t = new Date(); if (v === "tomorrow") { t.setDate(t.getDate() + 1); t.setHours(9, 0, 0, 0); } else if (v === "week") { t.setDate(t.getDate() + 7); t.setHours(9, 0, 0, 0); } else t.setHours(t.getHours() + Number(v));
+          await send(`snooze/${id}`, { until: v === "off" ? null : t.toISOString() }); toast(v === "off" ? "Unsnoozed" : "Snoozed until " + t.toLocaleString()); openContact(id); } },
+          opt("", c.snoozed_until && Date.parse(c.snoozed_until) > Date.now() ? "💤 until " + new Date(c.snoozed_until).toLocaleString([], { dateStyle: "short", timeStyle: "short" }) : "💤 Snooze"), opt("1", "1 hour"), opt("3", "3 hours"), opt("tomorrow", "Tomorrow 9:00"), opt("week", "Next week"), opt("off", "Unsnooze")))),
     msgs, composer(id, d));
   msgs.scrollTop = msgs.scrollHeight;
+  sock?.emit("viewing", id); showPresence();
 
   const save = async (data) => { const r = await send(`contacts/${id}`, data, "PATCH"); if (!r.ok) alertErr(r); else openContact(id); };
   const field = (k, label, tag = "input") => el("label", {}, label, el(tag, { name: k, value: c[k] ?? "", onchange: (e) => save({ [k]: e.target.value }) }, tag === "textarea" ? c[k] ?? "" : null));
@@ -132,11 +140,12 @@ async function openContact(id) {
     c.opted_out ? el("p", { class: "err" }, "Replied STOP: no messages can be sent.") : null,
     me.role === "admin" && el("details", {}, el("summary", {}, "Merge duplicate"), el("p", { class: "muted" }, "Enter the ID of another contact to merge into this one (its messages and tags move here)."),
       el("div", { class: "row" }, el("input", { id: "mergeid", type: "number", placeholder: "contact ID" }), el("button", { onclick: async () => { const r = await send("merge", { keep: id, remove: Number($("#mergeid").value) }); r.ok ? openContact(id) : alertErr(r); } }, "Merge"))),
-    el("div", { id: "sched" }),
+    el("div", { id: "sched" }), el("div", { id: "ctasks" }), el("div", { id: "corders" }),
     el("p", { class: "muted" }, "Contact ID " + c.id, me.numbers.length > 1 ? " · via " + (me.numbers.find((n) => n.id === c.phone_number_id)?.label || c.phone_number_id) : ""),
     el("p", { class: "muted" }, "First contact ", when(c.created_at)),
     el("details", {}, el("summary", {}, "Activity"), d.activity.map((a) => el("p", { class: "muted" }, `${when(a.created_at)} · ${a.user_email} · ${a.action} ${a.detail ?? ""}`)))));
   loadList();
+  sideTasks(id); sideOrders(id);
   const sch = (await api(`scheduled?contact_id=${id}`)).body.filter((x) => x.status !== "sent");
   if (sch.length && $("#sched")) $("#sched").replaceChildren(el("label", {}, "Scheduled"), sch.map((x) => el("p", { class: "muted" }, `${when(x.send_at)} · ${x.status}${x.error ? " (" + x.error + ")" : ""} · ${(x.body || "template").slice(0, 40)} `,
     x.status === "pending" && el("button", { onclick: async () => { await send(`scheduled/${x.id}/cancel`); openContact(id); } }, "Cancel"))));
@@ -377,6 +386,8 @@ function tools() {
     const link = `https://wa.me/${ph}${d.text ? "?text=" + encodeURIComponent(d.text) : ""}`;
     const snippet = `<script src="${location.origin}/widget.js" data-phone="${ph}" data-text="${d.text.replace(/"/g, "&quot;")}" data-label="${d.label.replace(/"/g, "&quot;")}" async><\/script>`.replace("<\\/", "</");
     out.replaceChildren(el("label", {}, "Click-to-chat link (use in ads, emails, social bios, or turn into a QR code)"), el("input", { readonly: true, value: link, onclick: (e) => e.target.select() }),
+      el("label", {}, "QR code (print it on flyers, packaging or your shop counter)"), el("div", { class: "row" }, el("img", { src: "/api/qr?text=" + encodeURIComponent(link), alt: "QR code", width: 160, height: 160, style: "background:#fff;padding:6px;border-radius:8px" }),
+        el("a", { href: "/api/qr?text=" + encodeURIComponent(link), download: "whatsapp-qr.svg" }, "Download SVG")),
       el("label", {}, "Website chat button (paste before </body>)"), el("textarea", { readonly: true, onclick: (e) => e.target.select() }, snippet)); };
   app.replaceChildren(el("h1", {}, "Tools"), el("div", { class: "grid2" }, el("div", { class: "card" }, el("h3", {}, "WhatsApp link and website button"), f, out),
     el("div", { class: "card" }, el("h3", {}, "Preview"), phonePreview("Hello, I'd like to know more", ["Chat on WhatsApp"]))));
@@ -394,8 +405,8 @@ async function broadcasts() {
     el("select", { name: "stage", style: "width:140px" }, opt("", "Any stage"), me.stages.map((s) => opt(s, s))),
     el("select", { name: "tag_id", style: "width:140px" }, opt("", "Any tag"), me.tags.map((t) => opt(t.id, t.name))), el("button", { class: "primary" }, "Save draft"));
   app.replaceChildren(el("h1", {}, "Broadcasts"), el("div", { class: "card" }, el("div", { id: "bprev", style: "float:right;margin-left:16px" }, phonePreview("")), el("h3", {}, "New broadcast"), el("p", { class: "muted" }, "Goes only to contacts who agreed to receive broadcasts, haven't replied STOP and aren't blocked. Templates are billed by WhatsApp; the monthly broadcast cap applies."), f),
-    el("div", { style: "clear:both" }), el("div", { class: "card" }, el("table", {}, el("tr", {}, ["Name", "Template", "Status", "Sent", "Failed", "Total", ""].map((h) => el("th", {}, h))),
-      list.map((b) => el("tr", {}, el("td", {}, b.name), el("td", {}, b.template), el("td", {}, b.status), el("td", {}, b.sent), el("td", {}, b.failed), el("td", {}, b.total),
+    el("div", { style: "clear:both" }), el("div", { class: "card" }, el("table", {}, el("tr", {}, ["Name", "Template", "Status", "Sent", "Delivered", "Read", "Replied", "Failed", "Total", ""].map((h) => el("th", {}, h))),
+      list.map((b) => el("tr", {}, el("td", {}, b.name), el("td", {}, b.template), el("td", {}, b.status), el("td", {}, b.sent), el("td", {}, b.delivered), el("td", {}, b.read_count), el("td", {}, b.replied, b.sent ? el("span", { class: "muted" }, ` (${Math.round(100 * b.replied / b.sent)}%)`) : ""), el("td", {}, b.failed), el("td", {}, b.total),
         el("td", {}, b.status === "draft" && el("button", { class: "primary", onclick: async () => { const a = (await api(`broadcasts/${b.id}/audience`)).body.count; if (confirm(`Send "${b.name}" to ${a} contacts?`)) { await send(`broadcasts/${b.id}/start`); setTimeout(broadcasts, 1500); } } }, "Send"),
           ["draft", "sending"].includes(b.status) && el("button", { onclick: async () => { await send(`broadcasts/${b.id}/stop`); broadcasts(); } }, "Stop")))))));
 }
@@ -462,3 +473,83 @@ async function settings() {
 
 if (localStorage.dark) document.body.classList.add("dark");
 api("me").then((r) => (r.ok ? start() : showLogin())).catch(() => {});
+
+// ---------- Round 6: tasks, orders + catalog, search, audit ----------
+const ORDER_ST = ["new", "confirmed", "paid", "shipped", "delivered", "cancelled"];
+const money = (n) => Number(n || 0).toFixed(2);
+const due = (t) => t.due_at ? (!t.done && t.due_at < new Date().toISOString().slice(0, 10) ? el("span", { class: "late" }, "overdue " + t.due_at) : el("span", { class: "muted" }, t.due_at)) : null;
+function taskRow(t, after) {
+  return el("div", { class: "task" + (t.done ? " done" : "") }, el("input", { type: "checkbox", checked: !!t.done, style: "width:auto", onchange: async (e) => { await send(`tasks/${t.id}`, { done: e.target.checked }, "PATCH"); after(); } }),
+    el("span", {}, t.title), " ", due(t), t.assigned_to ? el("span", { class: "muted" }, " · " + userName(t.assigned_to)) : null,
+    t.contact_id && page !== "inbox" ? el("a", { href: "#", onclick: (e) => { e.preventDefault(); sel = t.contact_id; go("inbox"); } }, " · " + (t.contact_name || "+" + t.contact_phone)) : null);
+}
+function taskForm(extra, after) {
+  return el("form", { class: "row", style: "flex-wrap:wrap", onsubmit: async (e) => { e.preventDefault(); const r = await send("tasks", { ...Object.fromEntries(new FormData(e.target)), ...extra }); r.ok ? (e.target.reset(), after()) : alertErr(r); } },
+    el("input", { name: "title", placeholder: "New task…", required: true, style: "flex:1;min-width:140px" }), el("input", { type: "date", name: "due_at", style: "width:150px" }),
+    el("select", { name: "assigned_to", style: "width:140px" }, me.users.filter((u) => !u.disabled).map((u) => opt(u.id, u.email.split("@")[0], me.id))), el("button", {}, "Add"));
+}
+async function sideTasks(id) {
+  const list = (await api(`tasks?contact_id=${id}&done=all`)).body; const box = $("#ctasks"); if (!box || sel !== id) return;
+  box.replaceChildren(el("label", {}, "Tasks"), ...list.map((t) => taskRow(t, () => sideTasks(id))), taskForm({ contact_id: id }, () => sideTasks(id)));
+}
+async function tasks(mine = "1", done = "0") {
+  const list = (await api(`tasks?mine=${mine}&done=${done}`)).body;
+  app.replaceChildren(el("h1", {}, "Tasks"), el("div", { class: "card" }, el("div", { class: "row" },
+      el("select", { onchange: (e) => tasks(e.target.value, done) }, opt("1", "My tasks", mine), opt("0", "Everyone's tasks", mine)),
+      el("select", { onchange: (e) => tasks(mine, e.target.value) }, opt("0", "To do", done), opt("1", "Done", done), opt("all", "All", done))),
+    taskForm({}, () => tasks(mine, done)), list.length ? list.map((t) => taskRow(t, () => tasks(mine, done))) : el("div", { class: "empty" }, el("div", { class: "big" }, "✅"), "Nothing here. Add tasks from a conversation or above.")));
+}
+function orderCard(o, after) {
+  const items = JSON.parse(o.items_json);
+  return el("div", { class: "order" }, el("div", { class: "row" }, el("b", {}, "#" + o.id), el("span", { class: "pill st-" + o.status }, o.status), el("span", { class: "muted" }, when(o.created_at)), el("b", { style: "margin-left:auto" }, money(o.total))),
+    page !== "inbox" ? el("a", { href: "#", onclick: (e) => { e.preventDefault(); sel = o.contact_id; go("inbox"); } }, o.contact_name || "+" + o.contact_phone) : null,
+    el("div", { class: "muted" }, items.map((i) => `${i.qty} × ${i.name}`).join(", ")), o.note ? el("div", { class: "muted" }, o.note) : null,
+    el("select", { onchange: async (e) => { const r = await send(`orders/${o.id}`, { status: e.target.value }, "PATCH"); r.ok ? after() : alertErr(r); } }, ORDER_ST.map((x) => opt(x, "Status: " + x, o.status))));
+}
+async function sideOrders(id) {
+  const [list, prods] = await Promise.all([api(`orders?contact_id=${id}`), api("products")]).then((r) => r.map((x) => x.body)); const box = $("#corders"); if (!box || sel !== id) return;
+  const lines = el("div"); const addLine = () => lines.append(el("div", { class: "row" }, el("select", { name: "product_id" }, prods.map((p) => opt(p.id, `${p.name} · ${money(p.price)}`))), el("input", { name: "qty", type: "number", min: 1, value: 1, style: "width:70px" })));
+  const form = el("form", { hidden: true, onsubmit: async (e) => { e.preventDefault(); const ids = [...lines.querySelectorAll("select")].map((s) => s.value), q = [...lines.querySelectorAll("input")].map((s) => s.value);
+      const r = await send("orders", { contact_id: id, items: ids.map((p, i) => ({ product_id: Number(p), qty: Number(q[i]) })), note: e.target.note.value, send_summary: e.target.send_summary.checked });
+      r.ok ? (toast(`Order #${r.body.id} saved · ${money(r.body.total)}`), openContact(id)) : alertErr(r); } },
+    lines, el("button", { type: "button", onclick: addLine }, "+ Item"), el("input", { name: "note", placeholder: "Note (address, delivery time…)" }),
+    el("label", { class: "row" }, el("input", { type: "checkbox", name: "send_summary", style: "width:auto" }), "Send order summary to customer"), el("button", { class: "primary" }, "Save order"));
+  box.replaceChildren(el("label", {}, "Orders"), ...list.map((o) => orderCard(o, () => sideOrders(id))),
+    ...(prods.length ? [el("button", { onclick: () => { if (!lines.children.length) addLine(); form.hidden = !form.hidden; } }, "🛒 New order"), form] : [el("p", { class: "muted" }, "Add products on the Orders page to take orders here.")]));
+}
+async function orders(status = "") {
+  const [list, prods] = await Promise.all([api("orders" + (status ? "?status=" + status : "")), api("products?all=1")]).then((r) => r.map((x) => x.body));
+  const sum = (st) => list.filter((o) => !st || o.status === st).reduce((a, o) => a + o.total, 0);
+  const admin = me.role === "admin";
+  const pf = admin && el("form", { class: "row", style: "flex-wrap:wrap", onsubmit: async (e) => { e.preventDefault(); const r = await send("products", Object.fromEntries(new FormData(e.target))); r.ok ? orders(status) : alertErr(r); } },
+    el("input", { name: "name", placeholder: "Product name", required: true, style: "width:180px" }), el("input", { name: "sku", placeholder: "SKU", style: "width:100px" }),
+    el("input", { name: "price", type: "number", step: "0.01", min: 0, placeholder: "Price", required: true, style: "width:100px" }), el("input", { name: "description", placeholder: "Description", style: "flex:1;min-width:140px" }), el("button", { class: "primary" }, "Add product"));
+  app.replaceChildren(el("h1", {}, "Orders"),
+    el("div", { class: "tiles" }, tileEl("🛒", "Orders", list.length), tileEl("💰", "Order value", money(sum())), tileEl("⏳", "Awaiting payment", list.filter((o) => ["new", "confirmed"].includes(o.status)).length), tileEl("📦", "Delivered value", money(sum("delivered")))),
+    el("div", { class: "grid2" }, el("div", { class: "card" }, el("div", { class: "row" }, el("h3", {}, "Orders"), el("select", { style: "margin-left:auto;width:160px", onchange: (e) => orders(e.target.value) }, opt("", "All statuses", status), ORDER_ST.map((x) => opt(x, x, status)))),
+        list.length ? list.map((o) => orderCard(o, () => orders(status))) : el("div", { class: "empty" }, el("div", { class: "big" }, "🛒"), "No orders yet. Open a conversation and use “New order”.")),
+      el("div", { class: "card" }, el("h3", {}, "Catalog"), pf, el("table", {}, el("tr", {}, ["Product", "SKU", "Price", admin ? "" : null].filter((x) => x !== null).map((h) => el("th", {}, h))),
+        prods.map((p) => el("tr", { class: p.active ? "" : "muted" }, el("td", {}, p.name, p.description ? el("div", { class: "muted" }, p.description) : null), el("td", {}, p.sku || ""), el("td", {}, money(p.price)),
+          admin && el("td", {}, el("button", { onclick: async () => { await send(`products/${p.id}`, { ...p, active: !p.active }, "PUT"); orders(status); } }, p.active ? "Hide" : "Show"))))))));
+}
+async function search(q = "") {
+  const inp = el("input", { placeholder: "Search inside all messages…", value: q, onkeydown: (e) => e.key === "Enter" && search(e.target.value) });
+  const [hits, stars] = await Promise.all([q.trim().length > 1 ? api("search?q=" + encodeURIComponent(q)).then((r) => r.body) : [], api("starred").then((r) => r.body)]);
+  const mark = (txt) => { if (!q) return txt; const i = (txt || "").toLowerCase().indexOf(q.toLowerCase()); return i < 0 ? txt : [txt.slice(0, i), el("mark", {}, txt.slice(i, i + q.length)), txt.slice(i + q.length)]; };
+  const row = (m) => el("div", { class: "conv", onclick: () => { sel = m.contact_id; go("inbox"); } }, avatar(m), el("div", { class: "body" }, el("b", {}, el("span", {}, m.name || "+" + m.phone), el("span", { class: "muted" }, when(m.sent_at))), el("div", { class: "preview" }, m.direction === "out" ? "You: " : "", mark(m.body || `[${m.type}]`))));
+  app.replaceChildren(el("h1", {}, "Search"), el("div", { class: "grid2" }, el("div", { class: "card" }, inp, q && el("p", { class: "muted" }, `${hits.length} message${hits.length === 1 ? "" : "s"} found`), hits.map(row)),
+    el("div", { class: "card" }, el("h3", {}, "★ Starred messages"), stars.length ? stars.map(row) : el("p", { class: "muted" }, "Star important messages in a conversation to keep them here."))));
+  inp.focus();
+}
+async function audit(user = "", action = "") {
+  const qs = new URLSearchParams(Object.entries({ user, action }).filter(([, v]) => v)).toString();
+  const rows = (await api("audit?" + qs)).body;
+  const actions = [...new Set(rows.map((r) => r.action))].sort();
+  app.replaceChildren(el("h1", {}, "Audit log"), el("div", { class: "card" }, el("div", { class: "row" },
+      el("select", { onchange: (e) => audit(e.target.value, action) }, opt("", "All users", user), me.users.map((u) => opt(u.email, u.email, user))),
+      el("select", { onchange: (e) => audit(user, e.target.value) }, opt("", "All actions", action), [...new Set([...actions, action].filter(Boolean))].map((a) => opt(a, a, action))),
+      el("a", { class: "btn", href: "/api/audit?format=csv&" + qs, style: "margin-left:auto" }, "⬇ Export CSV")),
+    el("table", {}, el("tr", {}, ["Time", "User", "Action", "Contact", "Detail"].map((h) => el("th", {}, h))),
+      rows.map((r) => el("tr", {}, el("td", {}, when(r.created_at)), el("td", {}, r.user_email), el("td", {}, el("span", { class: "pill" }, r.action)),
+        el("td", {}, r.contact_id ? el("a", { href: "#", onclick: (e) => { e.preventDefault(); sel = r.contact_id; go("inbox"); } }, r.contact_name || "#" + r.contact_id) : ""), el("td", { class: "muted" }, (r.detail || "").slice(0, 120)))))));
+}

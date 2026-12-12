@@ -57,3 +57,14 @@ img.att{max-width:100%;border-radius:6px}.row{display:flex;gap:8px;align-items:c
 @keyframes pop{from{transform:translateY(8px);opacity:0}to{transform:none;opacity:1}}
 .bulkbar{position:sticky;top:0;z-index:2;background:var(--brand);color:#fff;border-radius:var(--r);padding:8px 12px;margin-bottom:10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}.bulkbar select,.bulkbar input{width:auto}
 .empty{text-align:center;padding:40px;color:var(--ink2)}.empty .big{font-size:40px}
+
+/* Round 6 */
+.star { background: none; border: 0; padding: 0 4px; float: right; color: var(--ink2); cursor: pointer; font-size: 14px; }
+.star.on { color: #d28e05; }
+.task { display: flex; gap: 8px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.task.done span:first-of-type { text-decoration: line-through; opacity: .6; }
+.order { border: 1px solid var(--line); border-radius: 10px; padding: 10px; margin: 8px 0; display: grid; gap: 6px; }
+.pill { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px; background: var(--line); }
+[class*="st-"] { color: #191919; } .st-new { background: #cce3fd; } .st-confirmed { background: #9dc8f7; } .st-paid { background: #c9f0d9; } .st-shipped { background: #fde7c7; } .st-delivered { background: #0aac23; color: #fff; } .st-cancelled { background: #f6d2d2; }
+mark { background: #fde7a0; border-radius: 3px; }
+a.btn { padding: 6px 12px; border: 1px solid var(--line); border-radius: 8px; text-decoration: none; color: inherit; }

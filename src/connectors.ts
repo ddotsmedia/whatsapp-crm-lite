@@ -122,6 +122,9 @@ export async function integrationsApi(req: Request, env: Env, user: User, path: 
     if (M === "GET") return json((await db.prepare(`SELECT b.*, t.name AS template,
       (SELECT COUNT(*) FROM broadcast_recipients r WHERE r.broadcast_id = b.id) AS total,
       (SELECT COUNT(*) FROM broadcast_recipients r WHERE r.broadcast_id = b.id AND r.status IN ('sent','simulated','delivered','read')) AS sent,
+      (SELECT COUNT(*) FROM messages m WHERE m.broadcast_id = b.id AND m.status IN ('delivered','read')) AS delivered,
+      (SELECT COUNT(*) FROM messages m WHERE m.broadcast_id = b.id AND m.status = 'read') AS read_count,
+      (SELECT COUNT(DISTINCT r.contact_id) FROM broadcast_recipients r JOIN messages m ON m.contact_id = r.contact_id AND m.direction = 'in' AND m.sent_at > (SELECT MIN(x.sent_at) FROM messages x WHERE x.broadcast_id = b.id) WHERE r.broadcast_id = b.id) AS replied,
       (SELECT COUNT(*) FROM broadcast_recipients r WHERE r.broadcast_id = b.id AND r.status LIKE 'failed%') AS failed
       FROM broadcasts b JOIN templates t ON t.id = b.template_id ORDER BY b.id DESC LIMIT 50`).all()).results);
     if (M === "POST" && !id) {

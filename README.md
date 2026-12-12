@@ -40,6 +40,8 @@ Built on **NestJS** (Node 22+) with a local SQLite database file. It runs entire
 - Dashboard charts and usage meters.
 - WhatsApp phone previews for templates, broadcasts and the website button.
 
+**Round 6 (done):** Team tasks with due dates (per conversation and a Tasks page). A product catalog and orders taken in chat, with status tracking and an optional order summary sent to the customer. Snooze and pin conversations. Starred messages and search inside all messages. An admin audit log with CSV export. QR codes for the click-to-chat link (generated locally). Broadcast delivered / read / replied stats. A live "also viewing" warning when two agents open the same chat.
+
 **Sending is simulated by default** (`SEND_MODE = "simulate"`). Replies are recorded but never sent to Meta, so nothing is delivered or billed. Set `SEND_MODE = "live"` with a `WHATSAPP_ACCESS_TOKEN` only when you are ready.
 
 ## Run locally

@@ -1,9 +1,11 @@
 import { Env, list } from "./env";
 import { verifyMetaSignature } from "./crypto";
+import { emit } from "./connectors";
+import { maybeAutoReply } from "./extra";
 
 const MAX_BODY = 1_000_000;
 
-export async function handleWebhook(req: Request, env: Env): Promise<Response> {
+export async function handleWebhook(req: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
   const url = new URL(req.url);
   if (req.method === "GET") {
     const ok = url.searchParams.get("hub.mode") === "subscribe" && !!env.WEBHOOK_VERIFY_TOKEN &&
@@ -25,7 +27,7 @@ export async function handleWebhook(req: Request, env: Env): Promise<Response> {
     return new Response("OK"); // not ours; acknowledge so Meta doesn't retry
 
   try {
-    await persist(env, payload);
+    await persist(env, payload, ctx);
   } catch (e) {
     console.error("intake persistence failed", (e as Error).message);
     return new Response("Intake unavailable", { status: 503 }); // Meta retries
@@ -34,7 +36,7 @@ export async function handleWebhook(req: Request, env: Env): Promise<Response> {
 }
 
 /** Saves every accepted message exactly once (DB unique key) and bumps its conversation, in one transaction per message. */
-export async function persist(env: Env, payload: any): Promise<number> {
+export async function persist(env: Env, payload: any, ctx?: ExecutionContext): Promise<number> {
   const phones = new Set(list(env.ALLOWED_PHONE_NUMBER_IDS));
   const wabas = new Set(list(env.ALLOWED_WABA_IDS));
   let saved = 0;
@@ -43,14 +45,16 @@ export async function persist(env: Env, payload: any): Promise<number> {
     for (const change of entry?.changes ?? []) {
       const v = change?.value;
       const pnid = String(v?.metadata?.phone_number_id ?? "");
-      if (change?.field !== "messages" || !phones.has(pnid) || !Array.isArray(v?.messages)) continue; // statuses-only events land here
+      if (change?.field !== "messages" || !phones.has(pnid)) continue;
+      for (const st of Array.isArray(v?.statuses) ? v.statuses.slice(0, 100) : []) await saveStatus(env.DB, pnid, st);
+      if (!Array.isArray(v?.messages)) continue;
       const contacts: any[] = Array.isArray(v.contacts) ? v.contacts : [];
       for (const m of v.messages.slice(0, 100)) {
         if (typeof m?.id !== "string" || m.group_id) continue;
         const senderKey = str(m.from_user_id) ?? str(m.from);
         if (!senderKey) continue;
         const c = contacts.find((x) => x?.user_id === m.from_user_id || (m.from && x?.wa_id === m.from)) ?? {};
-        await saveMessage(env.DB, pnid, senderKey, m, c);
+        await saveMessage(env, pnid, senderKey, m, c, ctx);
         saved++;
       }
     }
@@ -60,24 +64,55 @@ export async function persist(env: Env, payload: any): Promise<number> {
 
 const str = (x: unknown) => (typeof x === "string" && x ? x.slice(0, 200) : undefined);
 
-async function saveMessage(db: D1Database, pnid: string, waUser: string, m: any, c: any) {
+const RANK: Record<string, number> = { simulated: 0, sent: 1, delivered: 2, read: 3, failed: 4 };
+/** Applies delivery receipts to our outbound messages; never downgrades (read stays read). */
+async function saveStatus(db: D1Database, pnid: string, st: any) {
+  const status = String(st?.status ?? "");
+  if (typeof st?.id !== "string" || !(status in RANK)) return;
+  const err = status === "failed" ? String(st.errors?.[0]?.title ?? st.errors?.[0]?.message ?? "failed").slice(0, 300) : null;
+  await db.prepare(`UPDATE messages SET status = ?3, error = COALESCE(?4, error) WHERE phone_number_id = ?1 AND wa_message_id = ?2 AND direction = 'out'
+    AND (CASE status WHEN 'sent' THEN 1 WHEN 'delivered' THEN 2 WHEN 'read' THEN 3 WHEN 'failed' THEN 4 ELSE 0 END) < ?5`).bind(pnid, st.id, status, err, RANK[status]).run();
+}
+
+async function saveMessage(env: Env, pnid: string, waUser: string, m: any, c: any, ctx?: ExecutionContext) {
+  const db = env.DB;
   const media = m[m.type] && typeof m[m.type] === "object" ? m[m.type] : {};
   const text = m.type === "text" ? m.text?.body : m.type === "button" ? m.button?.text : m.type === "interactive"
     ? (m.interactive?.button_reply?.title ?? m.interactive?.list_reply?.title) : media.caption;
   const body: string | null = typeof text === "string" && text ? text.slice(0, 8000) : null;
   const sentAt = /^\d+$/.test(m.timestamp ?? "") ? new Date(Number(m.timestamp) * 1000).toISOString() : new Date().toISOString();
   const phone = str(m.from) ?? str(c.wa_id) ?? null;
-  await db.batch([
+  const optOut = body && /^\s*(stop|unsubscribe)\s*$/i.test(body) ? 1 : body && /^\s*start\s*$/i.test(body) ? 0 : null;
+
+  // A merged identity routes to the contact it was merged into.
+  const alias = await db.prepare("SELECT value FROM settings WHERE key = ?").bind(`alias:${pnid}:${waUser}`).first<{ value: string }>();
+  const contactSql = alias ? "SELECT id FROM contacts WHERE id = ?10" : "SELECT id FROM contacts WHERE phone_number_id = ?1 AND wa_user_id = ?10";
+  const key = alias ? Number(alias.value) : waUser;
+  const stmts = alias ? [] : [
+    // A contact imported by phone is re-keyed to the business-scoped user ID on first message.
+    db.prepare(`UPDATE contacts SET wa_user_id = ?2 WHERE phone_number_id = ?1 AND wa_user_id = ?3 AND ?3 != ?2
+      AND NOT EXISTS (SELECT 1 FROM contacts x WHERE x.phone_number_id = ?1 AND x.wa_user_id = ?2)`).bind(pnid, waUser, phone ?? ""),
     db.prepare(`INSERT INTO contacts (phone_number_id, wa_user_id, phone, name, username) VALUES (?1, ?2, ?3, ?4, ?5)
       ON CONFLICT(phone_number_id, wa_user_id) DO UPDATE SET
         phone = COALESCE(excluded.phone, phone), name = COALESCE(name, excluded.name), username = COALESCE(excluded.username, username)`)
       .bind(pnid, waUser, phone, str(c.profile?.name) ?? null, str(c.profile?.username) ?? null),
+  ];
+  stmts.push(
     db.prepare(`INSERT INTO messages (contact_id, phone_number_id, wa_message_id, direction, type, body, media_id, media_mime, media_filename, sent_at, raw_json)
-      SELECT id, ?1, ?2, 'in', ?3, ?4, ?5, ?6, ?7, ?8, ?9 FROM contacts WHERE phone_number_id = ?1 AND wa_user_id = ?10
+      SELECT id, ?1, ?2, 'in', ?3, ?4, ?5, ?6, ?7, ?8, ?9 FROM (${contactSql}) WHERE true
       ON CONFLICT(phone_number_id, wa_message_id) DO NOTHING`)
       .bind(pnid, m.id, String(m.type ?? "unknown").slice(0, 30), body, str(media.id) ?? null, str(media.mime_type) ?? null,
-        str(media.filename) ?? null, sentAt, JSON.stringify(m).slice(0, 20000), waUser),
-    db.prepare(`UPDATE contacts SET last_message_at = MAX(COALESCE(last_message_at, ''), ?3) WHERE phone_number_id = ?1 AND wa_user_id = ?2`)
-      .bind(pnid, waUser, sentAt),
-  ]); // D1 batch = single transaction
+        str(media.filename) ?? null, sentAt, JSON.stringify(m).slice(0, 20000), key),
+    db.prepare(`UPDATE contacts SET last_message_at = MAX(COALESCE(last_message_at, ''), ?3), last_inbound_at = MAX(COALESCE(last_inbound_at, ''), ?3), closed = 0,
+        opted_out = COALESCE(?4, opted_out), opted_in = CASE WHEN ?4 = 1 THEN 0 ELSE opted_in END
+      WHERE id = (${contactSql.replace("?10", "?2")}) RETURNING id`).bind(pnid, key, sentAt, optOut),
+  );
+  const res = await db.batch(stmts); // D1 batch = single transaction
+  const inserted = res[stmts.length - 2].meta.changes > 0;
+  const contactId = (res[stmts.length - 1].results[0] as any)?.id;
+  if (!inserted || !contactId) return; // duplicate delivery
+  if (!alias && res[1].meta.changes && !(await db.prepare("SELECT 1 FROM messages WHERE contact_id = ? AND direction = 'in' LIMIT 1 OFFSET 1").bind(contactId).first()))
+    await emit(env, ctx, "contact.created", { contact_id: contactId });
+  await emit(env, ctx, "message.received", { contact_id: contactId, wa_message_id: m.id, type: m.type, body });
+  if (optOut === null) await maybeAutoReply(env, contactId, ctx);
 }

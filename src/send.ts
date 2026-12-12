@@ -1,0 +1,71 @@
+import { Env } from "./env";
+import { emit } from "./connectors";
+
+export type Outbound = { text: string } | { template_id: number; params?: string[] };
+export interface SendResult { ok: boolean; status: string; error?: string; id?: number }
+
+const WINDOW_MS = 24 * 3600 * 1000;
+export const inWindow = (c: { last_inbound_at?: string | null }) => !!c.last_inbound_at && Date.now() - Date.parse(c.last_inbound_at) < WINDOW_MS;
+
+/** Monthly usage of outbound messages (simulated ones count too, so limits can be tested locally). */
+export async function usage(env: Env) {
+  const r = await env.DB.prepare(`SELECT
+      SUM(CASE WHEN broadcast_id IS NULL THEN 1 ELSE 0 END) AS service,
+      SUM(CASE WHEN broadcast_id IS NOT NULL THEN 1 ELSE 0 END) AS marketing
+    FROM messages WHERE direction = 'out' AND COALESCE(status, '') != 'failed' AND created_at >= strftime('%Y-%m-01', 'now')`).first<any>();
+  return { service: r?.service ?? 0, marketing: r?.marketing ?? 0,
+    service_limit: Number(env.MONTHLY_SEND_LIMIT ?? 1000), marketing_limit: Number(env.MONTHLY_MARKETING_LIMIT ?? 100), live: env.SEND_MODE === "live" };
+}
+
+/**
+ * Sends one WhatsApp message with all guards: blocked/opt-out, 24h window for free text, monthly caps.
+ * SEND_MODE != "live" (default) records a simulated message and never calls Meta, so nothing is sent or billed.
+ */
+export async function sendToContact(env: Env, contactId: number, out: Outbound, by: { userId?: number; label: string }, broadcastId?: number, ctx?: ExecutionContext): Promise<SendResult> {
+  const db = env.DB;
+  const c = await db.prepare("SELECT * FROM contacts WHERE id = ?").bind(contactId).first<any>();
+  if (!c) return { ok: false, status: "error", error: "Contact not found" };
+  if (c.blocked) return { ok: false, status: "error", error: "Contact is blocked" };
+  if (c.opted_out) return { ok: false, status: "error", error: "Contact opted out (replied STOP)" };
+
+  let body: string, payload: any;
+  if ("text" in out) {
+    body = String(out.text ?? "").trim().slice(0, 4096);
+    if (!body) return { ok: false, status: "error", error: "Message is empty" };
+    if (!inWindow(c)) return { ok: false, status: "error", error: "Outside the 24-hour window: use a template" };
+    payload = { type: "text", text: { body, preview_url: false } };
+  } else {
+    const t = await db.prepare("SELECT * FROM templates WHERE id = ?").bind(out.template_id).first<any>();
+    if (!t) return { ok: false, status: "error", error: "Template not found" };
+    const params = (out.params ?? []).map((p) => String(p).slice(0, 500));
+    body = t.body.replace(/\{\{(\d+)\}\}/g, (_: string, n: string) => params[Number(n) - 1] ?? `{{${n}}}`);
+    payload = { type: "template", template: { name: t.name, language: { code: t.language },
+      components: params.length ? [{ type: "body", parameters: params.map((text) => ({ type: "text", text })) }] : [] } };
+  }
+
+  const u = await usage(env);
+  if (broadcastId ? u.marketing >= u.marketing_limit : u.service >= u.service_limit)
+    return { ok: false, status: "error", error: "Monthly sending limit reached" };
+
+  let waId = `sim.${crypto.randomUUID()}`, status = "simulated", error: string | null = null;
+  if (env.SEND_MODE === "live") {
+    if (!c.phone) return { ok: false, status: "error", error: "Contact has no phone number (username-only users can't be messaged yet)" };
+    if (!env.WHATSAPP_ACCESS_TOKEN) return { ok: false, status: "error", error: "WHATSAPP_ACCESS_TOKEN not configured" };
+    try {
+      const r = await fetch(`https://graph.facebook.com/${env.GRAPH_API_VERSION}/${c.phone_number_id}/messages`, {
+        method: "POST", headers: { authorization: `Bearer ${env.WHATSAPP_ACCESS_TOKEN}`, "content-type": "application/json" },
+        body: JSON.stringify({ messaging_product: "whatsapp", recipient_type: "individual", to: c.phone, ...payload }),
+        signal: AbortSignal.timeout(15000),
+      });
+      const j = (await r.json().catch(() => ({}))) as any;
+      if (r.ok && j.messages?.[0]?.id) { waId = j.messages[0].id; status = "sent"; }
+      else { status = "failed"; error = String(j.error?.message ?? `HTTP ${r.status}`).slice(0, 300); }
+    } catch (e) { status = "failed"; error = (e as Error).message.slice(0, 300); }
+  }
+  const row = await db.prepare(`INSERT INTO messages (contact_id, phone_number_id, wa_message_id, direction, type, body, status, error, sent_by, broadcast_id, sent_at)
+    VALUES (?, ?, ?, 'out', ?, ?, ?, ?, ?, ?, ?) RETURNING id`)
+    .bind(c.id, c.phone_number_id, waId, payload.type, body, status, error, by.userId ?? null, broadcastId ?? null, new Date().toISOString()).first<{ id: number }>();
+  await db.prepare("UPDATE contacts SET last_message_at = ?, closed = 0 WHERE id = ?").bind(new Date().toISOString(), c.id).run();
+  if (status !== "failed") await emit(env, ctx, "message.sent", { contact_id: c.id, message_id: row!.id, type: payload.type, body, by: by.label });
+  return status === "failed" ? { ok: false, status, error: error!, id: row!.id } : { ok: true, status, id: row!.id };
+}

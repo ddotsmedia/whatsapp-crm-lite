@@ -13,7 +13,12 @@ Runs as a Cloudflare-Workers-style app (D1/SQLite) and can run entirely on your 
 - Team users with admin and agent roles. Admins add, disable and reset users, manage tags, and block contacts. Every change is recorded in an activity log.
 - Reliable intake. The webhook checks Meta's `X-Hub-Signature-256` signature and accepts only allowlisted numbers. Each message is stored exactly once, even under retries or concurrent deliveries. Contacts are keyed by business-scoped user ID, so contacts without a phone number work. Attachments are streamed only to signed-in users.
 
-**Planned:** phase 2 adds replies from the inbox (24-hour window, templates, budget cap) and quick replies. Phase 3 adds CSV import/export and a dashboard. Phase 4 adds connectors (webhook/API, e.g. a jobs website) and broadcasts.
+**Phase 2 (done):** Reply from the inbox. Free text is allowed inside the 24-hour window. Outside it, you can send only approved templates (with parameters). Monthly caps on sends. Delivery receipts (sent / delivered / read / failed). STOP/START opt-out. Quick replies, where `{{name}}` is replaced with the contact's name.
+**Phase 3 (done):** CSV export of contacts. CSV import that creates or updates contacts by phone and handles tags and opt-in. A dashboard with new contacts, open conversations, follow-ups due, messages per day, average first response time, the pipeline, team workload and monthly usage.
+**Phase 4 (done):** Connectors, which are outgoing webhooks with an HMAC signature (`X-CRM-Signature`), a durable retry queue and a delivery log. A REST API secured by API keys (`/api/v1/contacts`, `/api/v1/contacts/{id}/messages`). Broadcasts with templates, sent only to opted-in contacts filtered by tag or stage, with a stop button and a monthly broadcast cap.
+**Phase 5 (done):** An away message outside business hours, sent at most once per 12 hours per contact. Mark conversations done; a new message reopens them. Follow-up dates with a "due" filter. Merging duplicate contacts, with the merged identity's future messages routed to the kept contact. Unread count in the browser tab and desktop notifications.
+
+**Sending is simulated by default** (`SEND_MODE = "simulate"`). Replies are recorded but never sent to Meta, so nothing is delivered or billed. Set `SEND_MODE = "live"` with a `WHATSAPP_ACCESS_TOKEN` only when you are ready.
 
 ## Run locally
 

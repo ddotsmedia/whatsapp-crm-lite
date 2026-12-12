@@ -1,10 +1,15 @@
 import { Env, json, list } from "./env";
 import { User } from "./auth";
 import { hashPassword } from "./crypto";
+import { sendToContact, inWindow } from "./send";
+import { emit, integrationsApi } from "./connectors";
+import { extraApi } from "./extra";
 
-const CONTACT_FIELDS = ["name", "email", "company", "notes", "stage", "assigned_to", "blocked"] as const;
+const CONTACT_FIELDS = ["name", "email", "company", "notes", "stage", "assigned_to", "blocked", "closed", "follow_up_at", "opted_in"] as const;
 
-export async function adminApi(req: Request, env: Env, user: User, path: string[]): Promise<Response> {
+export async function adminApi(req: Request, env: Env, user: User, path: string[], ctx: ExecutionContext): Promise<Response> {
+  const handled = (await integrationsApi(req, env, user, path, ctx)) ?? (await extraApi(req, env, user, path, ctx));
+  if (handled) return handled;
   const db = env.DB, M = req.method, isAdmin = user.role === "admin";
   const [res, idStr, sub, subId] = path;
   const id = Number(idStr);
@@ -31,10 +36,13 @@ export async function adminApi(req: Request, env: Env, user: User, path: string[
     if (q.get("from")) add("c.last_message_at >= ?", q.get("from"));
     if (q.get("to")) add("c.last_message_at < date(?, '+1 day')", q.get("to"));
     if (q.get("blocked") !== "1") add("c.blocked = 0");
+    const st = q.get("status") || "open";
+    if (st === "open") add("c.closed = 0"); else if (st === "closed") add("c.closed = 1");
+    if (q.get("followup") === "1") add("c.follow_up_at IS NOT NULL AND c.follow_up_at <= date('now')");
     const unreadSql = "(SELECT COUNT(*) FROM messages m WHERE m.contact_id = c.id AND m.direction = 'in' AND m.id > c.last_read_message_id)";
     if (q.get("unread") === "1") add(`${unreadSql} > 0`);
     const offset = Math.max(0, Number(q.get("offset")) || 0);
-    const { results } = await db.prepare(`SELECT c.id, c.name, c.phone, c.username, c.company, c.stage, c.assigned_to, c.last_message_at, ${unreadSql} AS unread,
+    const { results } = await db.prepare(`SELECT c.id, c.name, c.phone, c.username, c.company, c.stage, c.assigned_to, c.last_message_at, c.follow_up_at, c.closed, ${unreadSql} AS unread,
         (SELECT COALESCE(body, '[' || type || ']') FROM messages m WHERE m.contact_id = c.id ORDER BY m.id DESC LIMIT 1) AS preview,
         (SELECT group_concat(tag_id) FROM contact_tags ct WHERE ct.contact_id = c.id) AS tag_ids
       FROM contacts c ${where.length ? "WHERE " + where.join(" AND ") : ""}
@@ -47,13 +55,14 @@ export async function adminApi(req: Request, env: Env, user: User, path: string[
     if (!c) return json({ error: "not_found" }, 404);
 
     if (!sub && M === "GET") {
-      const msgs = await db.prepare(`SELECT id, direction, type, body, media_id IS NOT NULL AS has_media, media_mime, media_filename, status, sent_at
+      const msgs = await db.prepare(`SELECT id, direction, type, body, media_id IS NOT NULL AS has_media, media_mime, media_filename, status, error, sent_at,
+          (SELECT email FROM admin_users u WHERE u.id = sent_by) AS sent_by
         FROM (SELECT * FROM messages WHERE contact_id = ? ORDER BY id DESC LIMIT 200) ORDER BY id`).bind(id).all<any>();
       const tags = await db.prepare("SELECT tag_id FROM contact_tags WHERE contact_id = ?").bind(id).all<any>();
       const act = await db.prepare("SELECT user_email, action, detail, created_at FROM activity WHERE contact_id = ? ORDER BY id DESC LIMIT 50").bind(id).all();
       const last = msgs.results.at(-1)?.id ?? 0;
       if (last > c.last_read_message_id) await db.prepare("UPDATE contacts SET last_read_message_id = MAX(last_read_message_id, ?) WHERE id = ?").bind(last, id).run();
-      return json({ contact: c, messages: msgs.results, tag_ids: tags.results.map((t) => t.tag_id), activity: act.results });
+      return json({ contact: c, window_open: inWindow(c), messages: msgs.results, tag_ids: tags.results.map((t) => t.tag_id), activity: act.results });
     }
 
     if (!sub && M === "PATCH") {
@@ -64,14 +73,22 @@ export async function adminApi(req: Request, env: Env, user: User, path: string[
       const vals = keys.map((k) => {
         const v = b[k];
         if (k === "assigned_to") return v ? Number(v) : null;
-        if (k === "blocked") return v ? 1 : 0;
+        if (k === "blocked" || k === "closed" || k === "opted_in") return v ? 1 : 0;
+        if (k === "follow_up_at") return /^\d{4}-\d{2}-\d{2}$/.test(String(v ?? "")) ? String(v) : null;
         return v === "" || v == null ? null : String(v).slice(0, k === "notes" ? 5000 : 200);
       });
       await db.batch([
         db.prepare(`UPDATE contacts SET ${keys.map((k, i) => `${k} = ?${i + 2}`).join(", ")} WHERE id = ?1`).bind(id, ...vals),
         log(db, id, user, "update", Object.fromEntries(keys.map((k, i) => [k, k === "notes" ? "(edited)" : vals[i]]))),
       ]);
+      if (ctx) await emit(env, ctx, "contact.updated", { contact_id: id, changed: keys });
       return json({ ok: true });
+    }
+
+    if (sub === "messages" && M === "POST") {
+      const b = await body();
+      const r = await sendToContact(env, id, b.template_id ? { template_id: Number(b.template_id), params: b.params } : { text: b.text }, { userId: user.id, label: user.email }, undefined, ctx);
+      return json(r, r.ok ? 200 : 422);
     }
 
     if (sub === "tags" && M === "POST") {

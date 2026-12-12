@@ -8,6 +8,9 @@ export interface Env {
   ALLOWED_WABA_IDS: string;
   GRAPH_API_VERSION: string;
   STAGES: string;
+  SEND_MODE?: string;               // "live" sends through Meta; anything else simulates
+  MONTHLY_SEND_LIMIT?: string;
+  MONTHLY_MARKETING_LIMIT?: string;
   [secret: string]: unknown;
 }
 

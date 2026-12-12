@@ -1,7 +1,7 @@
 "use strict";
 const $ = (s, r = document) => r.querySelector(s);
 const app = $("#app");
-let me = null, sel = null, filters = { assigned: "", stage: "", tag: "", unread: "", q: "" };
+let me = null, sel = null, lastUnread = -1, filters = { assigned: "", stage: "", tag: "", unread: "", q: "", status: "open", followup: "" };
 
 async function api(path, opts = {}) {
   const r = await fetch("/api/" + path, { ...opts, headers: { "content-type": "application/json" }, credentials: "same-origin" });
@@ -33,8 +33,12 @@ function showLogin() {
 async function loadMe() { me = (await api("me")).body; }
 async function start() {
   await loadMe();
+  [me.quick, me.templates] = await Promise.all([api("quick-replies").then((r) => r.body), api("templates").then((r) => r.body)]);
+  if ("Notification" in window && Notification.permission === "default") Notification.requestPermission();
+  setInterval(poll, 15000);
   $("#nav").replaceChildren(`${me.email} (${me.role === "admin" ? "admin" : "agent"})`,
-    el("button", { onclick: inbox }, "Inbox"), me.role === "admin" && el("button", { onclick: settings }, "Settings"),
+    el("button", { onclick: inbox }, "Inbox"), el("button", { onclick: dashboard }, "Dashboard"),
+    me.role === "admin" && el("button", { onclick: broadcasts }, "Broadcasts"), me.role === "admin" && el("button", { onclick: settings }, "Settings"),
     el("button", { onclick: async () => { await send("logout"); showLogin(); } }, "Sign out"));
   inbox();
 }
@@ -46,6 +50,8 @@ async function inbox() {
     el("select", { name: "assigned" }, opt("", "Anyone", filters.assigned), opt("me", "Assigned to me", filters.assigned), opt("none", "Unassigned", filters.assigned), me.users.map((u) => opt(u.id, u.email, filters.assigned))),
     el("select", { name: "stage" }, opt("", "All stages", filters.stage), me.stages.map((s) => opt(s, s, filters.stage))),
     el("select", { name: "tag" }, opt("", "All tags", filters.tag), me.tags.map((t) => opt(t.id, t.name, filters.tag))),
+    el("select", { name: "status" }, opt("open", "Open", filters.status), opt("closed", "Done", filters.status), opt("all", "Open + done", filters.status)),
+    el("label", {}, el("input", { type: "checkbox", name: "followup", checked: filters.followup === "1" }), "Follow-up due"),
     el("label", {}, el("input", { type: "checkbox", name: "unread", checked: filters.unread === "1" }), "Unread only"),
     el("input", { type: "date", name: "from", title: "Last message from" }), el("input", { type: "date", name: "to", title: "Last message to" }));
   app.replaceChildren(el("div", { class: "inbox" }, el("div", { class: "col" }, f, el("div", { id: "list" })), el("div", { class: "col thread", id: "thread" }, el("p", { class: "pad muted" }, "Select a conversation")), el("div", { class: "col pad", id: "side" })));
@@ -73,9 +79,9 @@ async function openContact(id) {
   const msgs = el("div", { class: "msgs" }, d.messages.map((m) => el("div", { class: "bubble " + m.direction },
     m.has_media ? (/^image\//.test(m.media_mime) ? el("img", { class: "att", src: `/api/messages/${m.id}/media`, alt: "image" }) : el("a", { href: `/api/messages/${m.id}/media`, target: "_blank", rel: "noopener" }, "📎 " + (m.media_filename || m.media_mime))) : null,
     m.body ? el("div", {}, m.body) : !m.has_media ? el("em", { class: "muted" }, `[${m.type}]`) : null,
-    el("small", {}, when(m.sent_at), m.status ? " · " + m.status : ""))));
+    el("small", {}, when(m.sent_at), m.sent_by ? " · " + m.sent_by.split("@")[0] : "", m.status ? " · " + m.status : "", m.error ? " · " + m.error : ""))));
   $("#thread").replaceChildren(el("div", { class: "pad", style: "background:#fff;border-bottom:1px solid #ddd" }, el("b", {}, c.name || c.phone || "@" + c.username), el("span", { class: "muted" }, " ", c.phone || "phone hidden", c.username ? " · @" + c.username : "")),
-    msgs, el("div", { class: "pad muted", style: "background:#fff" }, "Replying from the inbox arrives in phase 2."));
+    msgs, composer(id, d));
   msgs.scrollTop = msgs.scrollHeight;
 
   const save = async (data) => { const r = await send(`contacts/${id}`, data, "PATCH"); if (!r.ok) alertErr(r); else openContact(id); };
@@ -87,12 +93,90 @@ async function openContact(id) {
     el("label", {}, "Tags"), el("div", {}, d.tag_ids.map((tid) => me.tags.find((t) => t.id === tid)).filter(Boolean).map((t) => tagEl(t, async () => { await api(`contacts/${id}/tags/${t.id}`, { method: "DELETE" }); openContact(id); loadList(); }))),
     tagInput, el("datalist", { id: "taglist" }, me.tags.map((t) => el("option", { value: t.name }))),
     field("name", "Name"), field("company", "Company"), field("email", "Email"), field("notes", "Private notes", "textarea"),
-    me.role === "admin" && el("p", {}, el("button", { class: c.blocked ? "" : "danger", onclick: () => save({ blocked: !c.blocked }) }, c.blocked ? "Unblock contact" : "Block contact")),
+    el("p", { class: "row" }, el("button", { class: c.closed ? "" : "primary", onclick: () => save({ closed: !c.closed }) }, c.closed ? "Reopen" : "Mark done"),
+      me.role === "admin" && el("button", { class: c.blocked ? "" : "danger", onclick: () => save({ blocked: !c.blocked }) }, c.blocked ? "Unblock" : "Block")),
+    el("label", {}, "Follow-up date", el("input", { type: "date", value: c.follow_up_at ?? "", onchange: (e) => save({ follow_up_at: e.target.value }) })),
+    el("label", { class: "row" }, el("input", { type: "checkbox", checked: !!c.opted_in, style: "width:auto", onchange: (e) => save({ opted_in: e.target.checked }) }), "Agreed to receive broadcasts"),
+    c.opted_out ? el("p", { class: "err" }, "Replied STOP: no messages can be sent.") : null,
+    me.role === "admin" && el("details", {}, el("summary", {}, "Merge duplicate"), el("p", { class: "muted" }, "Enter the ID of another contact to merge into this one (its messages and tags move here)."),
+      el("div", { class: "row" }, el("input", { id: "mergeid", type: "number", placeholder: "contact ID" }), el("button", { onclick: async () => { const r = await send("merge", { keep: id, remove: Number($("#mergeid").value) }); r.ok ? openContact(id) : alertErr(r); } }, "Merge"))),
+    el("p", { class: "muted" }, "Contact ID " + c.id),
     el("p", { class: "muted" }, "First contact ", when(c.created_at)),
     el("details", {}, el("summary", {}, "Activity"), d.activity.map((a) => el("p", { class: "muted" }, `${when(a.created_at)} · ${a.user_email} · ${a.action} ${a.detail ?? ""}`))));
   loadList();
 }
 const alertErr = (r) => alert(r.body.error || "Failed");
+
+function composer(id, d) {
+  const box = el("div", { class: "pad", style: "background:#fff;border-top:1px solid #ddd" });
+  const status = el("span", { class: "err" });
+  const go = async (payload) => { const r = await send(`contacts/${id}/messages`, payload); r.ok ? openContact(id) : (status.textContent = r.body.error || "Failed"); };
+  if (d.contact.opted_out || d.contact.blocked) return box.append(el("span", { class: "muted" }, "Messaging disabled for this contact.")), box;
+  if (d.window_open) {
+    const ta = el("textarea", { placeholder: "Type a reply (Ctrl+Enter to send)", style: "min-height:60px", onkeydown: (e) => { if (e.key === "Enter" && e.ctrlKey) go({ text: ta.value }); } });
+    box.append(ta, el("div", { class: "row" }, el("select", { style: "width:auto", onchange: (e) => { const q = me.quick.find((x) => x.id == e.target.value); if (q) ta.value += (ta.value ? "\n" : "") + q.body.replaceAll("{{name}}", d.contact.name || ""); e.target.value = ""; ta.focus(); } },
+      opt("", "Quick reply…"), me.quick.map((q) => opt(q.id, q.title))), el("button", { class: "primary", onclick: () => go({ text: ta.value }) }, "Send"), status));
+  } else {
+    const sel = el("select", { onchange: () => renderParams() }, opt("", "Choose an approved template…"), me.templates.map((t) => opt(t.id, `${t.name} (${t.language}, ${t.category})`)));
+    const params = el("div");
+    const renderParams = () => { const t = me.templates.find((x) => x.id == sel.value); const n = t ? new Set(t.body.match(/\{\{\d+\}\}/g) || []).size : 0;
+      params.replaceChildren(t ? el("p", { class: "muted" }, t.body) : "", ...Array.from({ length: n }, (_, i) => el("input", { placeholder: `{{${i + 1}}}`, class: "tp" }))); };
+    box.append(el("p", { class: "muted" }, "The 24-hour reply window is closed. Only an approved template can be sent (billed by WhatsApp)."), sel, params,
+      el("div", { class: "row" }, el("button", { class: "primary", onclick: () => go({ template_id: Number(sel.value), params: [...params.querySelectorAll(".tp")].map((x) => x.value) }) }, "Send template"), status));
+  }
+  return box;
+}
+
+async function poll() {
+  if (!me || document.hidden && lastUnread >= 0 && !("Notification" in window)) return;
+  const { body } = await api("contacts?unread=1&status=all");
+  const n = body.items.reduce((a, c) => a + c.unread, 0);
+  if (lastUnread >= 0 && n > lastUnread) {
+    document.title = `(${n}) WhatsApp CRM`;
+    if ("Notification" in window && Notification.permission === "granted" && document.hidden) new Notification("New WhatsApp message", { body: body.items[0]?.preview || "" });
+  } else if (!n) document.title = "WhatsApp CRM";
+  lastUnread = n;
+  if ($("#list")) { loadList(); if (sel && !document.hidden) refreshThread(); }
+}
+async function refreshThread() { const t = $("#thread textarea"); if (!t || !t.value) openContact(sel); }
+
+// ---------- Dashboard ----------
+async function dashboard() {
+  const { body: s } = await api("stats");
+  const tile = (label, v) => el("div", { class: "card", style: "min-width:150px" }, el("div", { class: "muted" }, label), el("h2", { style: "margin:4px 0" }, v ?? 0));
+  const max = Math.max(1, ...s.daily.map((d) => d.received + d.sent));
+  app.replaceChildren(
+    el("div", { class: "row", style: "flex-wrap:wrap" }, tile("New contacts today", s.contacts.today), tile("New contacts 7 days", s.contacts.week), tile("Open conversations", s.contacts.open),
+      tile("Follow-ups due", s.contacts.follow_ups_due), tile("Messages in (7d)", s.messages.received), tile("Messages out (7d)", s.messages.sent),
+      tile("Avg first response", s.avg_first_response_min == null ? "–" : s.avg_first_response_min + " min"),
+      tile(`Sent this month${s.usage.live ? "" : " (simulated)"}`, `${s.usage.service}/${s.usage.service_limit}`), tile("Broadcast this month", `${s.usage.marketing}/${s.usage.marketing_limit}`)),
+    el("div", { class: "card" }, el("h3", {}, "Last 14 days"), el("div", { style: "display:flex;align-items:flex-end;gap:4px;height:120px" }, s.daily.map((d) =>
+      el("div", { title: `${d.day}: ${d.received} in, ${d.sent} out`, style: "flex:1;display:flex;flex-direction:column;justify-content:flex-end" },
+        el("div", { style: `height:${(d.sent / max) * 110}px;background:#25d366` }), el("div", { style: `height:${(d.received / max) * 110}px;background:#075e54` })))),
+      el("p", { class: "muted" }, "Dark: received · Light: sent")),
+    el("div", { class: "row", style: "align-items:flex-start" },
+      el("div", { class: "card", style: "flex:1" }, el("h3", {}, "Pipeline"), el("table", {}, s.stages.map((x) => el("tr", {}, el("td", {}, x.stage), el("td", {}, x.n))))),
+      el("div", { class: "card", style: "flex:2" }, el("h3", {}, "Team"), el("table", {}, el("tr", {}, ["Agent", "Assigned", "Open", "Replies (7d)"].map((h) => el("th", {}, h))),
+        s.agents.map((a) => el("tr", {}, el("td", {}, a.email), el("td", {}, a.assigned), el("td", {}, a.open ?? 0), el("td", {}, a.replies_week)))))));
+}
+
+// ---------- Broadcasts (admin) ----------
+async function broadcasts() {
+  await loadMe(); me.templates = (await api("templates")).body;
+  const list = (await api("broadcasts")).body;
+  const f = el("form", { class: "row", style: "flex-wrap:wrap", onsubmit: async (e) => { e.preventDefault(); const d = Object.fromEntries(new FormData(e.target));
+      d.params = (d.params || "").split("|").map((x) => x.trim()).filter(Boolean); const r = await send("broadcasts", d); r.ok ? (alert(`Draft saved. ${r.body.audience} opted-in contacts match.`), broadcasts()) : alertErr(r); } },
+    el("input", { name: "name", placeholder: "Broadcast name", required: true, style: "width:200px" }),
+    el("select", { name: "template_id", required: true, style: "width:220px" }, opt("", "Template…"), me.templates.map((t) => opt(t.id, `${t.name} (${t.category})`))),
+    el("input", { name: "params", placeholder: "Params separated by |", style: "width:200px" }),
+    el("select", { name: "stage", style: "width:140px" }, opt("", "Any stage"), me.stages.map((s) => opt(s, s))),
+    el("select", { name: "tag_id", style: "width:140px" }, opt("", "Any tag"), me.tags.map((t) => opt(t.id, t.name))), el("button", { class: "primary" }, "Save draft"));
+  app.replaceChildren(el("div", { class: "card" }, el("h3", {}, "New broadcast"), el("p", { class: "muted" }, "Goes only to contacts who agreed to receive broadcasts, haven't replied STOP and aren't blocked. Templates are billed by WhatsApp; the monthly broadcast cap applies."), f),
+    el("div", { class: "card" }, el("table", {}, el("tr", {}, ["Name", "Template", "Status", "Sent", "Failed", "Total", ""].map((h) => el("th", {}, h))),
+      list.map((b) => el("tr", {}, el("td", {}, b.name), el("td", {}, b.template), el("td", {}, b.status), el("td", {}, b.sent), el("td", {}, b.failed), el("td", {}, b.total),
+        el("td", {}, b.status === "draft" && el("button", { class: "primary", onclick: async () => { const a = (await api(`broadcasts/${b.id}/audience`)).body.count; if (confirm(`Send "${b.name}" to ${a} contacts?`)) { await send(`broadcasts/${b.id}/start`); setTimeout(broadcasts, 1500); } } }, "Send"),
+          ["draft", "sending"].includes(b.status) && el("button", { onclick: async () => { await send(`broadcasts/${b.id}/stop`); broadcasts(); } }, "Stop")))))));
+}
 
 // ---------- Settings (admin) ----------
 async function settings() {
@@ -107,7 +191,36 @@ async function settings() {
       el("button", { onclick: async () => { const p = prompt("New password (12+ characters)"); if (p) { const r = await send(`users/${u.id}`, { password: p }, "PATCH"); r.ok ? alert("Password changed") : alertErr(r); } } }, "Reset password")))));
   const tags = me.tags.map((t) => el("div", { class: "row" }, tagEl(t), el("input", { type: "color", value: t.color, style: "width:50px", onchange: async (e) => { await send(`tags/${t.id}`, { color: e.target.value }, "PATCH"); settings(); } }),
     el("button", { class: "danger", onclick: async () => { if (confirm(`Delete tag "${t.name}" from all contacts?`)) { await api(`tags/${t.id}`, { method: "DELETE" }); settings(); } } }, "Delete")));
-  app.replaceChildren(el("div", { class: "card" }, el("h3", {}, "Users"), users, el("p", {}), f),
+  const [tpl, qr, con, del, keys, st] = await Promise.all(["templates", "quick-replies", "connectors", "deliveries", "api-keys", "settings"].map((p) => api(p).then((r) => r.body)));
+  const mini = (fields, path, label, after) => el("form", { class: "row", style: "flex-wrap:wrap", onsubmit: async (e) => { e.preventDefault(); const r = await send(path, Object.fromEntries(new FormData(e.target))); r.ok ? (after?.(r.body), settings()) : alertErr(r); } }, fields, el("button", { class: "primary" }, label));
+  const del_ = (path) => el("button", { class: "danger", onclick: async () => { if (confirm("Delete?")) { await api(path, { method: "DELETE" }); settings(); } } }, "Delete");
+  const extra = [
+    el("div", { class: "card" }, el("h3", {}, "Quick replies"), qr.map((q) => el("p", { class: "row" }, el("b", {}, q.title), el("span", { class: "muted", style: "flex:1" }, q.body), del_(`quick-replies/${q.id}`))),
+      mini([el("input", { name: "title", placeholder: "Title", required: true, style: "width:180px" }), el("input", { name: "body", placeholder: "Text ({{name}} = contact name)", required: true, style: "flex:1" })], "quick-replies", "Add")),
+    el("div", { class: "card" }, el("h3", {}, "Message templates"), el("p", { class: "muted" }, "Add templates exactly as approved in Meta WhatsApp Manager. Use {{1}}, {{2}} for parameters."),
+      tpl.map((t) => el("p", { class: "row" }, el("b", {}, `${t.name} (${t.language}, ${t.category})`), el("span", { class: "muted", style: "flex:1" }, t.body), del_(`templates/${t.id}`))),
+      mini([el("input", { name: "name", placeholder: "name_in_meta", required: true, style: "width:160px" }), el("input", { name: "language", placeholder: "en", value: "en", style: "width:60px" }),
+        el("select", { name: "category", style: "width:120px" }, ["utility", "marketing", "authentication"].map((c) => opt(c, c))), el("input", { name: "body", placeholder: "Hello {{1}}, …", required: true, style: "flex:1" })], "templates", "Add")),
+    el("div", { class: "card" }, el("h3", {}, "Business hours and away message"), el("form", { onsubmit: async (e) => { e.preventDefault(); const d = Object.fromEntries(new FormData(e.target)); d.away_enabled = d.away_enabled ? "1" : "0"; const r = await send("settings", d, "PUT"); r.ok ? alert("Saved") : alertErr(r); } },
+      el("label", { class: "row" }, el("input", { type: "checkbox", name: "away_enabled", checked: st.away_enabled === "1", style: "width:auto" }), "Send away message outside business hours (once per 12h per contact)"),
+      el("div", { class: "row" }, el("label", {}, "Opens", el("input", { name: "hours_start", type: "time", value: st.hours_start })), el("label", {}, "Closes", el("input", { name: "hours_end", type: "time", value: st.hours_end })),
+        el("label", {}, "Days (0=Sun)", el("input", { name: "work_days", value: st.work_days })), el("label", {}, "UTC offset (min)", el("input", { name: "tz_offset_minutes", value: st.tz_offset_minutes }))),
+      el("label", {}, "Away message", el("textarea", { name: "away_message" }, st.away_message)), el("button", { class: "primary" }, "Save"))),
+    el("div", { class: "card" }, el("h3", {}, "Contacts import / export"), el("p", {}, el("a", { href: "/api/export/contacts.csv" }, "Download all contacts (CSV)")),
+      el("p", { class: "muted" }, "Import CSV columns: phone (international, required), name, email, company, stage, tags (separated by ;), opted_in (yes/no), notes."),
+      el("input", { type: "file", accept: ".csv,text/csv", onchange: async (e) => { const csv = await e.target.files[0].text(); const r = await send("import/contacts", { csv });
+        alert(r.ok ? `Created ${r.body.created}, updated ${r.body.updated}, failed ${r.body.failed}\n${r.body.errors.join("\n")}` : r.body.error); } })),
+    el("div", { class: "card" }, el("h3", {}, "Connectors (outgoing webhooks)"), el("p", { class: "muted" }, "Sends events to other systems, signed with X-CRM-Signature (HMAC-SHA256 of the body). Events: message.received, message.sent, contact.created, contact.updated."),
+      el("table", {}, con.map((c) => el("tr", {}, el("td", {}, c.name), el("td", {}, c.url), el("td", {}, c.events), el("td", {}, `${c.pending} pending, ${c.failed} failed`),
+        el("td", {}, el("button", { onclick: async () => { await send(`connectors/${c.id}`, { active: !c.active }, "PATCH"); settings(); } }, c.active ? "Pause" : "Resume"), " ",
+          el("button", { onclick: async () => { await send(`connectors/${c.id}/test`); settings(); } }, "Send test"), " ", del_(`connectors/${c.id}`))))),
+      mini([el("input", { name: "name", placeholder: "Name", style: "width:150px" }), el("input", { name: "url", placeholder: "https://example.com/hook", required: true, style: "flex:1" })], "connectors", "Add", (b) => prompt("Signing secret (shown once):", b.secret)),
+      el("details", {}, el("summary", {}, "Recent deliveries"), el("table", {}, del.map((d) => el("tr", {}, el("td", {}, d.created_at), el("td", {}, d.connector), el("td", {}, d.event), el("td", {}, d.status), el("td", {}, d.attempts), el("td", { class: "muted" }, d.last_error || ""),
+        el("td", {}, d.status !== "done" && el("button", { onclick: async () => { await send(`deliveries/${d.id}/retry`); settings(); } }, "Retry"))))))),
+    el("div", { class: "card" }, el("h3", {}, "API keys"), el("p", { class: "muted" }, "REST API for other systems: GET/POST /api/v1/contacts, GET/POST /api/v1/contacts/{id}/messages with header Authorization: Bearer <key>."),
+      keys.map((k) => el("p", { class: "row" }, el("b", {}, k.name), el("span", { class: "muted", style: "flex:1" }, `${k.prefix}… · last used ${k.last_used_at || "never"}`), k.revoked ? "revoked" : el("button", { class: "danger", onclick: async () => { await api(`api-keys/${k.id}`, { method: "DELETE" }); settings(); } }, "Revoke"))),
+      mini([el("input", { name: "name", placeholder: "Key name", required: true, style: "width:200px" })], "api-keys", "Create key", (b) => prompt("API key (shown once, copy it now):", b.key)))];
+  app.replaceChildren(el("div", { class: "card" }, el("h3", {}, "Users"), users, el("p", {}), f), ...extra,
     el("div", { class: "card" }, el("h3", {}, "Tags"), tags.length ? tags : el("p", { class: "muted" }, "Tags are created from a conversation."), el("p", { class: "muted" }, "Pipeline stages: " + me.stages.join(" → ") + " (set STAGES in wrangler.toml)")));
 }
 

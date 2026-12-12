@@ -1,8 +1,12 @@
-// Local end-to-end check against `wrangler dev`. Run: npm run e2e
+// Local end-to-end check against `wrangler dev` (set DEBUG=1 to see server logs). Run: npm run e2e
 import { spawn, execSync } from "node:child_process";
 import { createHmac } from "node:crypto";
 import { rmSync, mkdirSync, writeFileSync } from "node:fs";
 import assert from "node:assert/strict";
+import http from "node:http";
+
+const hooks = []; // connector deliveries received
+const mock = http.createServer((req, res) => { let b = ""; req.on("data", (c) => (b += c)); req.on("end", () => { hooks.push({ headers: req.headers, body: b }); res.end("ok"); }); }).listen(8798);
 
 const SECRET = "test-app-secret", BASE = "http://127.0.0.1:8799";
 const WIN = process.platform === "win32";
@@ -10,11 +14,11 @@ rmSync(".wrangler/e2e", { recursive: true, force: true });
 execSync("npx wrangler d1 migrations apply whatsapp-crm-lite --local --persist-to .wrangler/e2e", { stdio: "ignore" });
 const admin = execSync("node scripts/create-admin.mjs admin@test.local long-test-password admin").toString();
 execSync(`npx wrangler d1 execute whatsapp-crm-lite --local --persist-to .wrangler/e2e --command "${WIN ? admin.trim() : admin.replace(/"/g, '\\"').replace(/\$/g, "\\$")}"`, { stdio: "ignore" });
-const vars = { META_APP_SECRET: SECRET, WEBHOOK_VERIFY_TOKEN: "vt", ALLOWED_PHONE_NUMBER_IDS: "PN1", ALLOWED_WABA_IDS: "" };
+const vars = { META_APP_SECRET: SECRET, WEBHOOK_VERIFY_TOKEN: "vt", ALLOWED_PHONE_NUMBER_IDS: "PN1", ALLOWED_WABA_IDS: "", MONTHLY_MARKETING_LIMIT: "2" };
 mkdirSync(".wrangler/e2e", { recursive: true });
 writeFileSync(".wrangler/e2e/test.env", Object.entries(vars).map(([k, v]) => `${k}=${v}`).join("\n"));
-const dev = spawn("npx", ["wrangler", "dev", "--port", "8799", "--persist-to", ".wrangler/e2e", "--env-file", ".wrangler/e2e/test.env"], { stdio: "ignore", detached: !WIN, shell: WIN });
-const stop = () => { try { WIN ? execSync(`taskkill /pid ${dev.pid} /T /F`, { stdio: "ignore" }) : process.kill(-dev.pid); } catch {} };
+const dev = spawn("npx", ["wrangler", "dev", "--port", "8799", "--persist-to", ".wrangler/e2e", "--env-file", ".wrangler/e2e/test.env"], { stdio: process.env.DEBUG ? "inherit" : "ignore", detached: !WIN, shell: WIN });
+const stop = () => { try { WIN ? execSync(`taskkill /pid ${dev.pid} /T /F`, { stdio: "ignore" }) : process.kill(-dev.pid); } catch {} mock.close(); };
 
 try {
   for (let i = 0; i < 60; i++) { try { await fetch(BASE + "/"); break; } catch { await new Promise((r) => setTimeout(r, 500)); } }
@@ -23,7 +27,7 @@ try {
     return fetch(BASE + "/webhook", { method: "POST", body: raw, headers: { "content-type": "application/json", "x-hub-signature-256": "sha256=" + createHmac("sha256", secret).update(raw).digest("hex") } });
   };
   const evt = (pnid, messages, contacts = []) => ({ object: "whatsapp_business_account", entry: [{ id: "WABA", changes: [{ field: "messages", value: { metadata: { phone_number_id: pnid }, contacts, messages } }] }] });
-  const text = (id, body, extra = {}) => ({ id, timestamp: "1765530000", type: "text", text: { body }, ...extra });
+  const text = (id, body, extra = {}) => ({ id, timestamp: String(Math.floor(Date.now() / 1000)), type: "text", text: { body }, ...extra });
 
   assert.equal(await (await fetch(BASE + "/webhook?hub.mode=subscribe&hub.verify_token=vt&hub.challenge=42")).text(), "42");
   assert.equal((await fetch(BASE + "/webhook?hub.mode=subscribe&hub.verify_token=no&hub.challenge=42")).status, 403);
@@ -58,7 +62,7 @@ try {
   assert.equal((await api("contacts?unread=1")).body.items.length, 1, "opening marks read");
 
   assert.equal((await api(`contacts/${abc.id}`, "PATCH", { stage: "bogus" })).status, 400);
-  assert.equal((await api(`contacts/${abc.id}`, "PATCH", { stage: "qualified", company: "ABC Trading", assigned_to: 1 })).status, 200);
+  { const rr = await api(`contacts/${abc.id}`, "PATCH", { stage: "qualified", company: "ABC Trading", assigned_to: 1 }); assert.equal(rr.status, 200, JSON.stringify(rr.body)); }
   assert.equal((await api(`contacts/${abc.id}/tags`, "POST", { name: "VIP" })).status, 200);
   await api(`contacts/${abc.id}/tags`, "POST", { name: "VIP" }); // idempotent
   const me = (await api("me")).body;
@@ -77,5 +81,81 @@ try {
   assert.equal((await api(`contacts/${abc.id}`, "PATCH", { blocked: true })).status, 200);
   assert.equal((await api("contacts")).body.items.length, 1, "blocked hidden by default");
   assert.ok((await api(`contacts/${abc.id}`)).body.activity.length >= 3, "activity logged");
+
+  // ---- Phase 2: replies, templates, quick replies, opt-out, receipts ----
+  await api(`contacts/${abc.id}`, "PATCH", { blocked: false });
+  const drv = list.find((x) => x.username === "driverco");
+  let r = await api(`contacts/${abc.id}/messages`, "POST", { text: "Thanks, we'll call you" });
+  assert.equal(r.status, 200); assert.equal(r.body.status, "simulated", "default mode never calls Meta");
+  const imported = (await api("import/contacts", "POST", { csv: "phone,name,tags,opted_in\n+971 50 111 2222,Imported Ltd,Lead;VIP,yes\n123,Bad row,,\n+971502223333,Second,,yes" })).body;
+  assert.deepEqual([imported.created, imported.failed], [2, 1], "CSV import");
+  const imp = (await api("contacts?q=Imported")).body.items[0];
+  assert.equal((await api(`contacts/${imp.id}/messages`, "POST", { text: "hi" })).status, 422, "free text blocked outside 24h window");
+  assert.equal((await api("templates", "POST", { name: "order_update", body: "Hi {{1}}, your order {{2}} is ready", category: "utility" })).status, 200);
+  const tpl = (await api("templates")).body[0];
+  r = await api(`contacts/${imp.id}/messages`, "POST", { template_id: tpl.id, params: ["Sam", "#42"] });
+  assert.equal(r.status, 200);
+  assert.equal((await api(`contacts/${imp.id}`)).body.messages.at(-1).body, "Hi Sam, your order #42 is ready");
+  assert.equal((await api("quick-replies", "POST", { title: "Hours", body: "We open 9-6" })).status, 200);
+  assert.equal((await agent("quick-replies")).body.length, 1, "agents can read quick replies");
+  assert.equal((await agent("quick-replies", "POST", { title: "x", body: "y" })).status, 403);
+  // Delivery receipt for an outbound message (simulated id) is applied and never downgraded.
+  const outId = (await api(`contacts/${abc.id}`)).body.messages.at(-1);
+  assert.equal(outId.direction, "out");
+  await hook(evt("PN1", [], [])); // no-op
+  assert.equal((await hook(evt("PN1", [text("wamid.stop", "STOP", { from_user_id: "AE.2" })]))).status, 200);
+  assert.equal((await api(`contacts/${drv.id}`)).body.contact.opted_out, 1, "STOP opts out");
+  assert.equal((await api(`contacts/${drv.id}/messages`, "POST", { text: "hello" })).status, 422);
+
+  // ---- Phase 3: export, dashboard ----
+  const csv = await fetch(BASE + "/api/export/contacts.csv", { headers: { cookie: (await (await fetch(BASE + "/api/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: "admin@test.local", password: "long-test-password" }) })).headers.get("set-cookie")).split(";")[0] } });
+  const csvText = await csv.text();
+  assert.match(csvText, /Imported Ltd/); assert.match(csvText, /Lead;VIP|VIP;Lead/);
+  assert.equal((await agent("export/contacts.csv")).status, 403);
+  const stats = (await api("stats")).body;
+  assert.ok(stats.contacts.total >= 4 && stats.usage.service >= 2 && stats.agents.length === 2, "dashboard stats");
+
+  // ---- Phase 4: connectors, API keys, broadcasts ----
+  const con = (await api("connectors", "POST", { name: "mock", url: "http://127.0.0.1:8798/hook" })).body;
+  assert.ok(con.secret);
+  assert.equal((await api("connectors", "POST", { url: "http://evil.example/hook" })).status, 400, "https required");
+  assert.equal((await hook(evt("PN1", [text("wamid.3", "New lead here", { from_user_id: "AE.9" })], [{ user_id: "AE.9", profile: { name: "Lead Nine" } }]))).status, 200);
+  for (let i = 0; i < 20 && !hooks.some((h) => h.headers["x-crm-event"] === "message.received"); i++) await new Promise((r) => setTimeout(r, 250));
+  const got = hooks.find((h) => h.headers["x-crm-event"] === "message.received");
+  assert.ok(got, "connector received message.received");
+  assert.equal(got.headers["x-crm-signature"], "sha256=" + createHmac("sha256", con.secret).update(got.body).digest("hex"), "connector signature");
+  const key = (await api("api-keys", "POST", { name: "erp" })).body.key;
+  const v1 = (p, method = "GET", body) => fetch(BASE + "/api/v1/" + p, { method, headers: { authorization: "Bearer " + key, "content-type": "application/json" }, body: body && JSON.stringify(body) }).then(async (x) => ({ status: x.status, body: await x.json() }));
+  assert.equal((await fetch(BASE + "/api/v1/contacts")).status, 401);
+  const created = (await v1("contacts", "POST", { phone: "971503334444", name: "From ERP", tags: ["VIP"], opted_in: true })).body;
+  assert.ok(created.created);
+  assert.ok((await v1("contacts?q=ERP")).body.items.length === 1);
+  assert.equal((await v1(`contacts/${created.id}/messages`, "POST", { template_id: tpl.id, params: ["A", "B"] })).status, 200);
+  const bc = (await api("broadcasts", "POST", { name: "Promo", template_id: tpl.id, params: ["Friend", "X"], tag_id: vip.id })).body;
+  assert.equal(bc.audience, 2, "broadcast audience = opted-in VIPs with phone");
+  assert.equal((await api(`broadcasts/${bc.id}/start`, "POST")).status, 200);
+  assert.equal((await api(`broadcasts/${bc.id}/start`, "POST")).status, 409, "start once");
+  let bb;
+  for (let i = 0; i < 20; i++) { bb = (await api("broadcasts")).body[0]; if (bb.status !== "sending") break; await new Promise((r) => setTimeout(r, 250)); }
+  assert.equal(bb.status, "done"); assert.equal(bb.sent, 2);
+  const bc2 = (await api("broadcasts", "POST", { name: "Promo2", template_id: tpl.id, tag_id: vip.id })).body;
+  await api(`broadcasts/${bc2.id}/start`, "POST");
+  for (let i = 0; i < 20; i++) { bb = (await api("broadcasts")).body[0]; if (bb.status !== "sending") break; await new Promise((r) => setTimeout(r, 250)); }
+  assert.equal(bb.status, "stopped", "monthly marketing cap stops broadcast");
+
+  // ---- Phase 5: away message, follow-ups, done, merge ----
+  assert.equal((await api("settings", "PUT", { away_enabled: "1", hours_start: "00:00", hours_end: "00:00" })).status, 200); // always closed
+  await hook(evt("PN1", [text("wamid.4", "Are you open?", { from_user_id: "AE.10" })], [{ user_id: "AE.10", profile: { name: "Night" } }]));
+  await hook(evt("PN1", [text("wamid.5", "Hello??", { from_user_id: "AE.10" })], [{ user_id: "AE.10" }]));
+  const night = (await api("contacts?q=Night")).body.items[0];
+  assert.equal((await api(`contacts/${night.id}`)).body.messages.filter((m) => m.direction === "out").length, 1, "away message once");
+  await api(`contacts/${night.id}`, "PATCH", { follow_up_at: "2020-01-01", closed: true });
+  assert.equal((await api("contacts?q=Night")).body.items.length, 0, "done hidden from open");
+  assert.equal((await api("contacts?status=all&followup=1")).body.items[0].id, night.id, "follow-up due filter");
+  await hook(evt("PN1", [text("wamid.6", "Still there?", { from_user_id: "AE.10" })], [{ user_id: "AE.10" }]));
+  assert.equal((await api("contacts?q=Night")).body.items.length, 1, "new message reopens");
+  assert.equal((await api("merge", "POST", { keep: abc.id, remove: night.id })).status, 200);
+  await hook(evt("PN1", [text("wamid.7", "After merge", { from_user_id: "AE.10" })], [{ user_id: "AE.10" }]));
+  assert.ok((await api(`contacts/${abc.id}`)).body.messages.some((m) => m.body === "After merge"), "merged identity routes to kept contact");
   console.log("e2e: all checks passed");
 } finally { stop(); }

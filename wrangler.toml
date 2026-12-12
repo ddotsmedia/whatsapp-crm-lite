@@ -18,8 +18,15 @@ migrations_dir = "migrations"
 ALLOWED_PHONE_NUMBER_IDS = ""
 ALLOWED_WABA_IDS = ""
 GRAPH_API_VERSION = "v23.0"
-# Publishing targets (JSON). tokenSecret names a Worker secret holding that site's bearer token.
 # Pipeline stages shown in the inbox, in order.
 STAGES = "new,qualified,customer,lost"
+# Outbound: "simulate" records messages without calling Meta (no cost). Set "live" only when ready.
+SEND_MODE = "simulate"
+# Monthly caps. 1,000 service messages per number are free (Meta, Oct 2026); templates/broadcasts are billed.
+MONTHLY_SEND_LIMIT = "1000"
+MONTHLY_MARKETING_LIMIT = "100"
+
+[triggers]
+crons = ["* * * * *"]   # retries connector deliveries and continues broadcasts
 
 # Secrets (wrangler secret put): WEBHOOK_VERIFY_TOKEN, META_APP_SECRET, WHATSAPP_ACCESS_TOKEN (optional, media preview)

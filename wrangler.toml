@@ -5,7 +5,7 @@ compatibility_date = "2026-11-01"
 [assets]
 directory = "./public"
 binding = "ASSETS"
-run_worker_first = ["/webhook", "/api/*", "/jobs.json"]
+run_worker_first = ["/webhook", "/api/*"]
 
 [[d1_databases]]
 binding = "DB"
@@ -19,9 +19,7 @@ ALLOWED_PHONE_NUMBER_IDS = ""
 ALLOWED_WABA_IDS = ""
 GRAPH_API_VERSION = "v23.0"
 # Publishing targets (JSON). tokenSecret names a Worker secret holding that site's bearer token.
-# "internal" = built-in public job board at /jobs.html. Add http targets later, e.g.
-# {"id":"ddotsjobs","type":"http","url":"https://ddotsjobs.com/api/internal/job-import","tokenSecret":"DDOTSJOBS_IMPORT_TOKEN"}
-PUBLISH_TARGETS = '[{"id":"internal","type":"internal"}]'
-DEFAULT_TARGET = "internal"
+# Pipeline stages shown in the inbox, in order.
+STAGES = "new,qualified,customer,lost"
 
-# Secrets (wrangler secret put): WEBHOOK_VERIFY_TOKEN, META_APP_SECRET, WHATSAPP_ACCESS_TOKEN (optional, media preview), DDOTSJOBS_IMPORT_TOKEN
+# Secrets (wrangler secret put): WEBHOOK_VERIFY_TOKEN, META_APP_SECRET, WHATSAPP_ACCESS_TOKEN (optional, media preview)

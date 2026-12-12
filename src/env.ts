@@ -7,8 +7,7 @@ export interface Env {
   ALLOWED_PHONE_NUMBER_IDS: string;
   ALLOWED_WABA_IDS: string;
   GRAPH_API_VERSION: string;
-  PUBLISH_TARGETS: string;
-  DEFAULT_TARGET: string;
+  STAGES: string;
   [secret: string]: unknown;
 }
 

@@ -1,33 +1,20 @@
 // Local end-to-end check against `wrangler dev`. Run: npm run e2e
 import { spawn, execSync } from "node:child_process";
 import { createHmac } from "node:crypto";
-import http from "node:http";
 import { rmSync, mkdirSync, writeFileSync } from "node:fs";
 import assert from "node:assert/strict";
 
 const SECRET = "test-app-secret", BASE = "http://127.0.0.1:8799";
-const imports = new Map(); // idempotency-key -> job id
-const mock = http.createServer((req, res) => {
-  let b = ""; req.on("data", (c) => (b += c)); req.on("end", () => {
-    assert.equal(req.headers.authorization, "Bearer mock-token");
-    const key = req.headers["idempotency-key"];
-    if (!imports.has(key)) imports.set(key, String(1000 + imports.size));
-    res.setHeader("content-type", "application/json");
-    res.end(JSON.stringify({ job_id: imports.get(key), url: `https://jobs.example/jobs/${imports.get(key)}`, received: JSON.parse(b) }));
-  });
-}).listen(8798);
-
 const WIN = process.platform === "win32";
 rmSync(".wrangler/e2e", { recursive: true, force: true });
 execSync("npx wrangler d1 migrations apply whatsapp-crm-lite --local --persist-to .wrangler/e2e", { stdio: "ignore" });
 const admin = execSync("node scripts/create-admin.mjs admin@test.local long-test-password admin").toString();
 execSync(`npx wrangler d1 execute whatsapp-crm-lite --local --persist-to .wrangler/e2e --command "${WIN ? admin.trim() : admin.replace(/"/g, '\\"').replace(/\$/g, "\\$")}"`, { stdio: "ignore" });
-const vars = { META_APP_SECRET: SECRET, WEBHOOK_VERIFY_TOKEN: "vt", ALLOWED_PHONE_NUMBER_IDS: "PN1", ALLOWED_WABA_IDS: "", DEFAULT_TARGET: "ddotsjobs",
-  PUBLISH_TARGETS: JSON.stringify([{ id: "ddotsjobs", type: "http", url: "http://127.0.0.1:8798/import", tokenSecret: "DDOTSJOBS_IMPORT_TOKEN" }]), DDOTSJOBS_IMPORT_TOKEN: "mock-token" };
+const vars = { META_APP_SECRET: SECRET, WEBHOOK_VERIFY_TOKEN: "vt", ALLOWED_PHONE_NUMBER_IDS: "PN1", ALLOWED_WABA_IDS: "" };
 mkdirSync(".wrangler/e2e", { recursive: true });
 writeFileSync(".wrangler/e2e/test.env", Object.entries(vars).map(([k, v]) => `${k}=${v}`).join("\n"));
 const dev = spawn("npx", ["wrangler", "dev", "--port", "8799", "--persist-to", ".wrangler/e2e", "--env-file", ".wrangler/e2e/test.env"], { stdio: "ignore", detached: !WIN, shell: WIN });
-const stop = () => { try { WIN ? execSync(`taskkill /pid ${dev.pid} /T /F`, { stdio: "ignore" }) : process.kill(-dev.pid); } catch {} mock.close(); };
+const stop = () => { try { WIN ? execSync(`taskkill /pid ${dev.pid} /T /F`, { stdio: "ignore" }) : process.kill(-dev.pid); } catch {} };
 
 try {
   for (let i = 0; i < 60; i++) { try { await fetch(BASE + "/"); break; } catch { await new Promise((r) => setTimeout(r, 500)); } }
@@ -51,23 +38,44 @@ try {
   const statusOnly = evt("PN1", undefined); statusOnly.entry[0].changes[0].value = { metadata: { phone_number_id: "PN1" }, statuses: [{ id: "s" }] };
   assert.equal((await hook(statusOnly)).status, 200);
 
-  assert.equal((await fetch(BASE + "/api/submissions")).status, 401, "admin API requires login");
-  const login = await fetch(BASE + "/api/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: "admin@test.local", password: "long-test-password" }) });
-  assert.equal(login.status, 200);
-  const cookie = login.headers.get("set-cookie").split(";")[0];
-  const api = (p, method = "GET", body) => fetch(BASE + "/api/" + p, { method, headers: { cookie, "content-type": "application/json" }, body: body && JSON.stringify(body) }).then(async (r) => ({ status: r.status, body: await r.json() }));
+  assert.equal((await fetch(BASE + "/api/contacts")).status, 401, "API requires login");
+  const loginAs = async (email, password) => {
+    const r = await fetch(BASE + "/api/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email, password }) });
+    assert.equal(r.status, 200, "login " + email);
+    const cookie = r.headers.get("set-cookie").split(";")[0];
+    return (p, method = "GET", body) => fetch(BASE + "/api/" + p, { method, headers: { cookie, "content-type": "application/json" }, body: body && JSON.stringify(body) }).then(async (x) => ({ status: x.status, body: await x.json() }));
+  };
+  const api = await loginAs("admin@test.local", "long-test-password");
 
-  const list = (await api("submissions?status=pending")).body.items;
-  assert.equal(list.length, 2, "one submission per unique allowed message");
-  const acc = list.find((x) => x.title === "Accountant");
-  assert.ok(acc && list.some((x) => x.title === "Driver"));
-  assert.equal((await api(`submissions/${acc.id}/action`, "POST", { action: "reject" })).status, 422, "reject needs reason");
-  assert.equal((await api(`submissions/${acc.id}`, "PATCH", { company_name: "ABC Trading LLC" })).status, 200);
-  const [p1, p2] = await Promise.all([api(`submissions/${acc.id}/action`, "POST", { action: "approve" }), api(`submissions/${acc.id}/action`, "POST", { action: "approve" })]);
-  assert.deepEqual([p1.status, p2.status].sort(), [200, 409], "double approval -> one publish");
-  const pub = (await api(`submissions/${acc.id}`)).body.submission;
-  assert.equal(pub.status, "published"); assert.equal(pub.published_job_id, "1000");
-  assert.equal(imports.size, 1);
-  assert.equal((await api(`submissions/${acc.id}/action`, "POST", { action: "publish" })).body.status, "conflict", "no republish");
+  let list = (await api("contacts")).body.items;
+  assert.equal(list.length, 2, "one conversation per allowed sender");
+  const abc = list.find((x) => x.name === "ABC HR");
+  assert.ok(abc && list.some((x) => x.username === "driverco" && x.phone === null), "BSUID-only contact kept without phone");
+  assert.equal(abc.unread, 1, "duplicate deliveries stored once");
+  assert.equal((await api("contacts?unread=1")).body.items.length, 2);
+  const detail = (await api(`contacts/${abc.id}`)).body;
+  assert.equal(detail.messages.length, 1);
+  assert.equal((await api("contacts?unread=1")).body.items.length, 1, "opening marks read");
+
+  assert.equal((await api(`contacts/${abc.id}`, "PATCH", { stage: "bogus" })).status, 400);
+  assert.equal((await api(`contacts/${abc.id}`, "PATCH", { stage: "qualified", company: "ABC Trading", assigned_to: 1 })).status, 200);
+  assert.equal((await api(`contacts/${abc.id}/tags`, "POST", { name: "VIP" })).status, 200);
+  await api(`contacts/${abc.id}/tags`, "POST", { name: "VIP" }); // idempotent
+  const me = (await api("me")).body;
+  const vip = me.tags.find((t) => t.name === "VIP");
+  assert.equal(me.tags.length, 1);
+  assert.deepEqual((await api(`contacts?tag=${vip.id}&stage=qualified&assigned=me&q=trading`)).body.items.map((x) => x.id), [abc.id], "combined filters");
+  assert.equal((await api("contacts?stage=lost")).body.items.length, 0);
+
+  assert.equal((await api("users", "POST", { email: "agent@test.local", password: "agent-password-1", role: "reviewer" })).status, 200);
+  const agent = await loginAs("agent@test.local", "agent-password-1");
+  assert.equal((await agent("contacts")).body.items.length, 2, "agent sees inbox");
+  assert.equal((await agent("users", "POST", { email: "x@y.z", password: "xxxxxxxxxxxxxx" })).status, 403, "agent can't manage users");
+  assert.equal((await agent(`tags/${vip.id}`, "DELETE")).status, 403);
+  await agent(`contacts/${abc.id}`, "PATCH", { blocked: true }); // ignored for agents
+  assert.equal((await api(`contacts/${abc.id}`)).body.contact.blocked, 0, "agent can't block");
+  assert.equal((await api(`contacts/${abc.id}`, "PATCH", { blocked: true })).status, 200);
+  assert.equal((await api("contacts")).body.items.length, 1, "blocked hidden by default");
+  assert.ok((await api(`contacts/${abc.id}`)).body.activity.length >= 3, "activity logged");
   console.log("e2e: all checks passed");
 } finally { stop(); }

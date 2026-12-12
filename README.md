@@ -1,60 +1,38 @@
 # WhatsApp CRM lite
 
-Standalone WhatsApp job intake for DdotsMediaJobs. Employers send vacancies to a WhatsApp number, they land in a private review queue, and an admin approves them before they are published to a job website (ddotsjobs.com first; other sites can be added as publishing targets).
+Standalone, self-hosted WhatsApp CRM built on the official Meta WhatsApp Cloud API. Messages arrive through a signed webhook and become conversations in a shared team inbox.
 
-Stack: Cloudflare Worker + D1 + static admin page. Official Meta WhatsApp Cloud API. No outgoing WhatsApp messages and no AI in v1, so messaging cost is AED 0.
+Runs as a Cloudflare-Workers-style app (D1/SQLite) and can run entirely on your own PC with `wrangler dev`. No Cloudflare account is needed for local use.
 
-## How it works
+## Features
 
-1. `POST /webhook` verifies Meta's `X-Hub-Signature-256` on the raw body, checks the phone number ID (and optional WABA ID) allowlist, and stores each message once (`UNIQUE(phone_number_id, wa_message_id)`) together with a pending submission in one D1 transaction. Storage failure returns 503 so Meta retries. Status-only events, group messages and unknown numbers never create submissions.
-2. Senders are keyed by business-scoped user ID (`from_user_id`) with phone number optional, so username users work.
-3. Simple rules pre-fill title, company, location, salary, experience, contact and closing date, and flag missing fields, suspicious links and fee mentions. Uncertain fields stay empty. The original message is always kept.
-4. Admins review at `/`: original message beside editable fields, approve / needs details / duplicate / reject (reason required) / split one message into several vacancies, block or verify senders. Every action is audited.
-5. Approve publishes through the target's import endpoint with a stable `Idempotency-Key`. A guarded status transition means double clicks or retries create one job. Failures show as `publish_failed` with a retry button.
-6. Attachments are streamed from Meta's media API to signed-in admins only (needs `WHATSAPP_ACCESS_TOKEN`); nothing is stored or made public.
+**Phase 1 (done)**
+- Inbox of conversations, one per contact. Shows unread counts and a preview of the last message.
+- Contact profile with name, company, email, private notes, pipeline stage, assignee and tags.
+- Search by name, phone, company, email or username. Filter by stage, tag, assignee (me / unassigned / a person), unread and date.
+- Team users with admin and agent roles. Admins add, disable and reset users, manage tags, and block contacts. Every change is recorded in an activity log.
+- Reliable intake. The webhook checks Meta's `X-Hub-Signature-256` signature and accepts only allowlisted numbers. Each message is stored exactly once, even under retries or concurrent deliveries. Contacts are keyed by business-scoped user ID, so contacts without a phone number work. Attachments are streamed only to signed-in users.
 
-## Run locally (no Cloudflare account needed)
+**Planned:** phase 2 adds replies from the inbox (24-hour window, templates, budget cap) and quick replies. Phase 3 adds CSV import/export and a dashboard. Phase 4 adds connectors (webhook/API, e.g. a jobs website) and broadcasts.
+
+## Run locally
 
 ```sh
 npm install
 cp .dev.vars.example .dev.vars
 npx wrangler d1 migrations apply whatsapp-crm-lite --local
-node scripts/create-admin.mjs you@example.com 'a-long-password' admin   # run the printed SQL with:
+node scripts/create-admin.mjs you@example.com a-long-password admin
 npx wrangler d1 execute whatsapp-crm-lite --local --command "<printed SQL>"
-npx wrangler dev        # http://localhost:8787 (runs entirely on your PC)
-node scripts/send-test-message.mjs "Accountant required, ABC Trading, Dubai, AED 4000-5000, hr@abc.example"
+npx wrangler dev                                    # http://localhost:8787
+node scripts/send-test-message.mjs "Hello, I need a quote" AE.1   # fake incoming WhatsApp message
 ```
 
-## Setup (production)
+Pipeline stages are set by `STAGES` in `wrangler.toml`.
 
-```sh
-npm install
-npx wrangler d1 create whatsapp-crm-lite          # put the database_id into wrangler.toml
-npm run db:migrate
-npx wrangler secret put META_APP_SECRET            # Meta app > Settings > Basic > App secret
-npx wrangler secret put WEBHOOK_VERIFY_TOKEN       # any long random string
-npx wrangler secret put WHATSAPP_ACCESS_TOKEN      # optional, for attachment preview (system user token)
-npx wrangler secret put DDOTSJOBS_IMPORT_TOKEN     # shared with ddotsjobs.com's import endpoint
-# set ALLOWED_PHONE_NUMBER_IDS (and optionally ALLOWED_WABA_IDS) in wrangler.toml [vars]
-npm run deploy
-node scripts/create-admin.mjs you@example.com 'a-long-password' admin
-npx wrangler d1 execute whatsapp-crm-lite --remote --command "<printed SQL>"
-```
+## Connect real WhatsApp (later)
 
-Then in the Meta app: WhatsApp > Configuration > Webhook URL `https://<worker>/webhook`, verify token = `WEBHOOK_VERIFY_TOKEN`, subscribe to `messages`. Start with Meta's test number; use a dedicated intake number for production. Do not migrate your existing WhatsApp Business App number just to test this.
-
-## Built-in job board
-
-The default publishing target is `internal`: approved jobs appear on `/jobs.html` and in the public `/jobs.json` feed (reviewed public fields only). This lets the whole flow run live before any website integration.
-
-## Adding another website
-
-Implement the import endpoint in [docs/INTEGRATION.md](docs/INTEGRATION.md) on that site, add an entry with `"type":"http"` to `PUBLISH_TARGETS`, and store its token with `wrangler secret put`. Admins pick the target per submission.
+Create a Meta developer app with the WhatsApp product, set `META_APP_SECRET`, `WEBHOOK_VERIFY_TOKEN`, `ALLOWED_PHONE_NUMBER_IDS` (and optionally `WHATSAPP_ACCESS_TOKEN` for media), and point the webhook to `https://<host>/webhook`, subscribed to `messages`. A public HTTPS host is needed for this step.
 
 ## Tests
 
-`npm test` (extraction, signatures, passwords) and `npm run e2e` (runs the Worker locally and checks signatures, allowlist, duplicate and concurrent deliveries, BSUID-only senders, login, and single publish under double approval against a mock site).
-
-## Not in v1
-
-Replies to employers, OCR/AI, group collection, CV handling, automatic publishing, per-sender rate limits. Add a privacy notice entry for WhatsApp intake and decide retention for rejected posts before launch.
+`npm test` covers the crypto unit tests. `npm run e2e` starts the app locally and checks signatures, allowlist, duplicate and concurrent delivery, contacts without a phone number, unread tracking, filters, tags, roles and blocking.

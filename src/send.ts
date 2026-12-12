@@ -1,9 +1,17 @@
 import { Env } from "./env";
 import { emit } from "./connectors";
 
-export type Outbound = { text: string } | { template_id: number; params?: string[] };
+export type Outbound = { text: string } | { template_id: number; params?: string[] } | { media: File; caption?: string };
 export interface SendResult { ok: boolean; status: string; error?: string; id?: number }
 
+// WhatsApp Cloud API limits per media type.
+const MEDIA_TYPES: Record<string, [string, number]> = {
+  "image/jpeg": ["image", 5e6], "image/png": ["image", 5e6], "application/pdf": ["document", 1e8],
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document": ["document", 1e8],
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": ["document", 1e8], "text/plain": ["document", 1e8],
+  "audio/mpeg": ["audio", 16e6], "audio/ogg": ["audio", 16e6], "video/mp4": ["video", 16e6],
+};
+const safeName = (n: string) => (n || "file").replace(/[^\w.\- ]/g, "_").slice(0, 120);
 const WINDOW_MS = 24 * 3600 * 1000;
 export const inWindow = (c: { last_inbound_at?: string | null }) => !!c.last_inbound_at && Date.now() - Date.parse(c.last_inbound_at) < WINDOW_MS;
 
@@ -28,8 +36,16 @@ export async function sendToContact(env: Env, contactId: number, out: Outbound, 
   if (c.blocked) return { ok: false, status: "error", error: "Contact is blocked" };
   if (c.opted_out) return { ok: false, status: "error", error: "Contact opted out (replied STOP)" };
 
-  let body: string, payload: any;
-  if ("text" in out) {
+  let body: string, payload: any, file: File | null = null;
+  if ("media" in out) {
+    file = out.media;
+    if (!inWindow(c)) return { ok: false, status: "error", error: "Outside the 24-hour window: use a template" };
+    if (!MEDIA_TYPES[file.type]) return { ok: false, status: "error", error: "Unsupported file type" };
+    if (file.size > MEDIA_TYPES[file.type][1]) return { ok: false, status: "error", error: "File too large" };
+    const kind = MEDIA_TYPES[file.type][0], caption = String(out.caption ?? "").slice(0, 1024);
+    body = caption;
+    payload = { type: kind, [kind]: { ...(kind !== "audio" && caption ? { caption } : {}), ...(kind === "document" ? { filename: safeName(file.name) } : {}) } };
+  } else if ("text" in out) {
     body = String(out.text ?? "").trim().slice(0, 4096);
     if (!body) return { ok: false, status: "error", error: "Message is empty" };
     if (!inWindow(c)) return { ok: false, status: "error", error: "Outside the 24-hour window: use a template" };
@@ -52,6 +68,13 @@ export async function sendToContact(env: Env, contactId: number, out: Outbound, 
     if (!c.phone) return { ok: false, status: "error", error: "Contact has no phone number (username-only users can't be messaged yet)" };
     if (!env.WHATSAPP_ACCESS_TOKEN) return { ok: false, status: "error", error: "WHATSAPP_ACCESS_TOKEN not configured" };
     try {
+      if (file) { // upload to Meta first, then send by media id
+        const fd = new FormData();
+        fd.append("messaging_product", "whatsapp"); fd.append("type", file.type); fd.append("file", file, safeName(file.name));
+        const up = (await (await fetch(`https://graph.facebook.com/${env.GRAPH_API_VERSION}/${c.phone_number_id}/media`, { method: "POST", headers: { authorization: `Bearer ${env.WHATSAPP_ACCESS_TOKEN}` }, body: fd })).json()) as any;
+        if (!up?.id) throw new Error(up?.error?.message ?? "media upload failed");
+        payload[payload.type].id = up.id;
+      }
       const r = await fetch(`https://graph.facebook.com/${env.GRAPH_API_VERSION}/${c.phone_number_id}/messages`, {
         method: "POST", headers: { authorization: `Bearer ${env.WHATSAPP_ACCESS_TOKEN}`, "content-type": "application/json" },
         body: JSON.stringify({ messaging_product: "whatsapp", recipient_type: "individual", to: c.phone, ...payload }),
@@ -62,9 +85,10 @@ export async function sendToContact(env: Env, contactId: number, out: Outbound, 
       else { status = "failed"; error = String(j.error?.message ?? `HTTP ${r.status}`).slice(0, 300); }
     } catch (e) { status = "failed"; error = (e as Error).message.slice(0, 300); }
   }
-  const row = await db.prepare(`INSERT INTO messages (contact_id, phone_number_id, wa_message_id, direction, type, body, status, error, sent_by, broadcast_id, sent_at)
-    VALUES (?, ?, ?, 'out', ?, ?, ?, ?, ?, ?, ?) RETURNING id`)
-    .bind(c.id, c.phone_number_id, waId, payload.type, body, status, error, by.userId ?? null, broadcastId ?? null, new Date().toISOString()).first<{ id: number }>();
+  const row = await db.prepare(`INSERT INTO messages (contact_id, phone_number_id, wa_message_id, direction, type, body, status, error, sent_by, broadcast_id, sent_at, media_id, media_mime, media_filename)
+    VALUES (?, ?, ?, 'out', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`)
+    .bind(c.id, c.phone_number_id, waId, payload.type, body || null, status, error, by.userId ?? null, broadcastId ?? null, new Date().toISOString(),
+      file ? payload[payload.type].id ?? null : null, file?.type ?? null, file ? safeName(file.name) : null).first<{ id: number }>();
   await db.prepare("UPDATE contacts SET last_message_at = ?, closed = 0 WHERE id = ?").bind(new Date().toISOString(), c.id).run();
   if (status !== "failed") await emit(env, ctx, "message.sent", { contact_id: c.id, message_id: row!.id, type: payload.type, body, by: by.label });
   return status === "failed" ? { ok: false, status, error: error!, id: row!.id } : { ok: true, status, id: row!.id };

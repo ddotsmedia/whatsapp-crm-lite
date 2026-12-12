@@ -187,7 +187,8 @@ export async function publicApi(req: Request, env: Env, path: string[], ctx: Exe
 export async function upsertContact(env: Env, b: Record<string, any>, by: string, ctx?: ExecutionContext): Promise<{ id: number; created: boolean } | { error: string }> {
   const phone = String(b.phone ?? "").replace(/[^\d]/g, "");
   if (phone.length < 8 || phone.length > 15) return { error: "phone must be 8-15 digits in international format" };
-  const pnid = list(env.ALLOWED_PHONE_NUMBER_IDS)[0];
+  const nums = list(env.ALLOWED_PHONE_NUMBER_IDS);
+  const pnid = b.phone_number_id && nums.includes(String(b.phone_number_id)) ? String(b.phone_number_id) : nums[0];
   if (!pnid) return { error: "ALLOWED_PHONE_NUMBER_IDS is not configured" };
   const stages = list(env.STAGES || "new,qualified,customer,lost");
   const s = (k: string, n = 200) => (b[k] == null || b[k] === "" ? null : String(b[k]).slice(0, n));

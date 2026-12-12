@@ -14,7 +14,7 @@ rmSync(".wrangler/e2e", { recursive: true, force: true });
 execSync("npx wrangler d1 migrations apply whatsapp-crm-lite --local --persist-to .wrangler/e2e", { stdio: "ignore" });
 const admin = execSync("node scripts/create-admin.mjs admin@test.local long-test-password admin").toString();
 execSync(`npx wrangler d1 execute whatsapp-crm-lite --local --persist-to .wrangler/e2e --command "${WIN ? admin.trim() : admin.replace(/"/g, '\\"').replace(/\$/g, "\\$")}"`, { stdio: "ignore" });
-const vars = { META_APP_SECRET: SECRET, WEBHOOK_VERIFY_TOKEN: "vt", ALLOWED_PHONE_NUMBER_IDS: "PN1", ALLOWED_WABA_IDS: "", MONTHLY_MARKETING_LIMIT: "2" };
+const vars = { META_APP_SECRET: SECRET, WEBHOOK_VERIFY_TOKEN: "vt", ALLOWED_PHONE_NUMBER_IDS: "PN1,PN2", NUMBER_LABELS: "PN1:Sales,PN2:Support", ALLOWED_WABA_IDS: "", MONTHLY_MARKETING_LIMIT: "2" };
 mkdirSync(".wrangler/e2e", { recursive: true });
 writeFileSync(".wrangler/e2e/test.env", Object.entries(vars).map(([k, v]) => `${k}=${v}`).join("\n"));
 const dev = spawn("npx", ["wrangler", "dev", "--port", "8799", "--persist-to", ".wrangler/e2e", "--env-file", ".wrangler/e2e/test.env"], { stdio: process.env.DEBUG ? "inherit" : "ignore", detached: !WIN, shell: WIN });
@@ -157,5 +157,41 @@ try {
   assert.equal((await api("merge", "POST", { keep: abc.id, remove: night.id })).status, 200);
   await hook(evt("PN1", [text("wamid.7", "After merge", { from_user_id: "AE.10" })], [{ user_id: "AE.10" }]));
   assert.ok((await api(`contacts/${abc.id}`)).body.messages.some((m) => m.body === "After merge"), "merged identity routes to kept contact");
+
+  // ---- Round 2: keyword rules, media, scheduling, views, multiple numbers ----
+  assert.equal((await api("auto-rules", "POST", { keyword: "price", reply: "Our price list: example.com/prices" })).status, 200);
+  assert.equal((await agent("auto-rules", "POST", { keyword: "x", reply: "y" })).status, 403);
+  await hook(evt("PN2", [text("wamid.8", "What is the PRICE?", { from_user_id: "AE.20" })], [{ user_id: "AE.20", profile: { name: "Support Lead" } }]));
+  const sup = (await api("contacts?number=PN2")).body.items;
+  assert.equal(sup.length, 1, "number filter"); assert.equal(sup[0].name, "Support Lead");
+  const supMsgs = (await api(`contacts/${sup[0].id}`)).body.messages.filter((m) => m.direction === "out");
+  assert.equal(supMsgs.length, 1, "rule replaces away message"); assert.match(supMsgs[0].body, /price list/);
+  assert.equal((await api("auto-rules")).body[0].hits, 1);
+  assert.deepEqual((await api("me")).body.numbers, [{ id: "PN1", label: "Sales" }, { id: "PN2", label: "Support" }]);
+
+  const cookieHdr = (await fetch(BASE + "/api/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: "admin@test.local", password: "long-test-password" }) })).headers.get("set-cookie").split(";")[0];
+  const fd = new FormData(); fd.append("file", new Blob(["%PDF-1.4 test"], { type: "application/pdf" }), "quote.pdf"); fd.append("caption", "Your quote");
+  assert.equal((await fetch(`${BASE}/api/contacts/${sup[0].id}/media`, { method: "POST", body: fd, headers: { cookie: cookieHdr } })).status, 415, "multipart needs X-Requested-With");
+  const up = await fetch(`${BASE}/api/contacts/${sup[0].id}/media`, { method: "POST", body: fd, headers: { cookie: cookieHdr, "x-requested-with": "crm" } });
+  assert.equal(up.status, 200, await up.clone().text());
+  const sent = (await api(`contacts/${sup[0].id}`)).body.messages.at(-1);
+  assert.deepEqual([sent.type, sent.media_filename, sent.body], ["document", "quote.pdf", "Your quote"]);
+  const bad = new FormData(); bad.append("file", new Blob(["x"], { type: "application/x-msdownload" }), "a.exe");
+  assert.equal((await fetch(`${BASE}/api/contacts/${sup[0].id}/media`, { method: "POST", body: bad, headers: { cookie: cookieHdr, "x-requested-with": "crm" } })).status, 422, "file type allowlist");
+
+  assert.equal((await api(`contacts/${sup[0].id}/schedule`, "POST", { text: "late", send_at: "2020-01-01T00:00:00Z" })).status, 400);
+  assert.equal((await api(`contacts/${sup[0].id}/schedule`, "POST", { text: "Reminder: call us", send_at: new Date(Date.now() + 1500).toISOString() })).status, 200);
+  assert.equal((await api(`contacts/${sup[0].id}/schedule`, "POST", { text: "cancel me", send_at: new Date(Date.now() + 1500).toISOString() })).status, 200);
+  const sch = (await api(`scheduled?contact_id=${sup[0].id}`)).body;
+  assert.equal((await api(`scheduled/${sch[1].id}/cancel`, "POST")).status, 200);
+  await new Promise((r) => setTimeout(r, 2000));
+  await api("scheduled/run", "POST");
+  const after = (await api(`scheduled?contact_id=${sup[0].id}`)).body;
+  assert.deepEqual(after.map((x) => x.status).sort(), ["cancelled", "sent"]);
+  assert.ok((await api(`contacts/${sup[0].id}`)).body.messages.some((m) => m.body === "Reminder: call us"), "scheduled message sent once");
+
+  assert.equal((await api("views", "POST", { name: "My VIPs", query: "tag=1&assigned=me" })).status, 200);
+  assert.equal((await api("views")).body[0].name, "My VIPs");
+  assert.equal((await agent("views")).body.length, 0, "views are per user");
   console.log("e2e: all checks passed");
 } finally { stop(); }

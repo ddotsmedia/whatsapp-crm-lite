@@ -4,11 +4,12 @@ import { hashPassword } from "./crypto";
 import { sendToContact, inWindow } from "./send";
 import { emit, integrationsApi } from "./connectors";
 import { extraApi } from "./extra";
+import { autoApi, numbers } from "./auto";
 
 const CONTACT_FIELDS = ["name", "email", "company", "notes", "stage", "assigned_to", "blocked", "closed", "follow_up_at", "opted_in"] as const;
 
 export async function adminApi(req: Request, env: Env, user: User, path: string[], ctx: ExecutionContext): Promise<Response> {
-  const handled = (await integrationsApi(req, env, user, path, ctx)) ?? (await extraApi(req, env, user, path, ctx));
+  const handled = (await autoApi(req, env, user, path, ctx)) ?? (await integrationsApi(req, env, user, path, ctx)) ?? (await extraApi(req, env, user, path, ctx));
   if (handled) return handled;
   const db = env.DB, M = req.method, isAdmin = user.role === "admin";
   const [res, idStr, sub, subId] = path;
@@ -19,7 +20,7 @@ export async function adminApi(req: Request, env: Env, user: User, path: string[
   if (res === "me" && M === "GET") {
     const users = await db.prepare("SELECT id, email, role, disabled FROM admin_users ORDER BY email").all();
     const tags = await db.prepare("SELECT id, name, color FROM tags ORDER BY name").all();
-    return json({ ...user, stages, users: users.results, tags: tags.results });
+    return json({ ...user, stages, users: users.results, tags: tags.results, numbers: numbers(env) });
   }
 
   // ---- Inbox: conversations (one per contact) with search and filters ----
@@ -30,6 +31,7 @@ export async function adminApi(req: Request, env: Env, user: User, path: string[
     const term = q.get("q")?.trim();
     if (term) { const like = `%${term}%`; add("(c.name LIKE ? OR c.phone LIKE ? OR c.company LIKE ? OR c.email LIKE ? OR c.username LIKE ?)", like, like, like, like, like); }
     if (q.get("stage")) add("c.stage = ?", q.get("stage"));
+    if (q.get("number")) add("c.phone_number_id = ?", q.get("number"));
     if (q.get("tag")) add("EXISTS (SELECT 1 FROM contact_tags ct WHERE ct.contact_id = c.id AND ct.tag_id = ?)", Number(q.get("tag")));
     const a = q.get("assigned");
     if (a === "me") add("c.assigned_to = ?", user.id); else if (a === "none") add("c.assigned_to IS NULL"); else if (a) add("c.assigned_to = ?", Number(a));
@@ -42,7 +44,7 @@ export async function adminApi(req: Request, env: Env, user: User, path: string[
     const unreadSql = "(SELECT COUNT(*) FROM messages m WHERE m.contact_id = c.id AND m.direction = 'in' AND m.id > c.last_read_message_id)";
     if (q.get("unread") === "1") add(`${unreadSql} > 0`);
     const offset = Math.max(0, Number(q.get("offset")) || 0);
-    const { results } = await db.prepare(`SELECT c.id, c.name, c.phone, c.username, c.company, c.stage, c.assigned_to, c.last_message_at, c.follow_up_at, c.closed, ${unreadSql} AS unread,
+    const { results } = await db.prepare(`SELECT c.id, c.phone_number_id, c.name, c.phone, c.username, c.company, c.stage, c.assigned_to, c.last_message_at, c.follow_up_at, c.closed, ${unreadSql} AS unread,
         (SELECT COALESCE(body, '[' || type || ']') FROM messages m WHERE m.contact_id = c.id ORDER BY m.id DESC LIMIT 1) AS preview,
         (SELECT group_concat(tag_id) FROM contact_tags ct WHERE ct.contact_id = c.id) AS tag_ids
       FROM contacts c ${where.length ? "WHERE " + where.join(" AND ") : ""}

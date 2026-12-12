@@ -18,6 +18,8 @@ Runs as a Cloudflare-Workers-style app (D1/SQLite) and can run entirely on your 
 **Phase 4 (done):** Connectors, which are outgoing webhooks with an HMAC signature (`X-CRM-Signature`), a durable retry queue and a delivery log. A REST API secured by API keys (`/api/v1/contacts`, `/api/v1/contacts/{id}/messages`). Broadcasts with templates, sent only to opted-in contacts filtered by tag or stage, with a stop button and a monthly broadcast cap.
 **Phase 5 (done):** An away message outside business hours, sent at most once per 12 hours per contact. Mark conversations done; a new message reopens them. Follow-up dates with a "due" filter. Merging duplicate contacts, with the merged identity's future messages routed to the kept contact. Unread count in the browser tab and desktop notifications.
 
+**Round 2 (done):** Send images and files from the inbox (uploaded to Meta in live mode; type and size limits enforced). Keyword auto-replies (contains or exact match, with hit counts). Scheduled messages with a cancel option. Saved filter views for each user. Multiple WhatsApp numbers, labelled with `NUMBER_LABELS` and filterable in the inbox.
+
 **Sending is simulated by default** (`SEND_MODE = "simulate"`). Replies are recorded but never sent to Meta, so nothing is delivered or billed. Set `SEND_MODE = "live"` with a `WHATSAPP_ACCESS_TOKEN` only when you are ready.
 
 ## Run locally

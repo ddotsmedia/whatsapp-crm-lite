@@ -18,6 +18,8 @@ migrations_dir = "migrations"
 ALLOWED_PHONE_NUMBER_IDS = ""
 ALLOWED_WABA_IDS = ""
 GRAPH_API_VERSION = "v23.0"
+# Optional friendly names for numbers: "phone_number_id:Sales,phone_number_id2:Support"
+NUMBER_LABELS = ""
 # Pipeline stages shown in the inbox, in order.
 STAGES = "new,qualified,customer,lost"
 # Outbound: "simulate" records messages without calling Meta (no cost). Set "live" only when ready.

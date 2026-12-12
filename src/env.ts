@@ -8,6 +8,7 @@ export interface Env {
   ALLOWED_WABA_IDS: string;
   GRAPH_API_VERSION: string;
   STAGES: string;
+  NUMBER_LABELS?: string;           // "phone_number_id:Label,..."
   SEND_MODE?: string;               // "live" sends through Meta; anything else simulates
   MONTHLY_SEND_LIMIT?: string;
   MONTHLY_MARKETING_LIMIT?: string;

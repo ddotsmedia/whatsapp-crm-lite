@@ -7,11 +7,12 @@ import { extraApi } from "./extra";
 import { autoApi, numbers } from "./auto";
 import { customFields, sendCsat } from "./engage";
 import { growthApi, slaMinutes } from "./growth";
+import { reportsApi } from "./reports";
 
 const CONTACT_FIELDS = ["name", "email", "company", "notes", "stage", "assigned_to", "blocked", "closed", "follow_up_at", "opted_in", "deal_value"] as const;
 
 export async function adminApi(req: Request, env: Env, user: User, path: string[], ctx: ExecutionContext): Promise<Response> {
-  const handled = (await growthApi(req, env, user, path)) ?? (await autoApi(req, env, user, path, ctx)) ?? (await integrationsApi(req, env, user, path, ctx)) ?? (await extraApi(req, env, user, path, ctx));
+  const handled = (await reportsApi(req, env, user, path)) ?? (await growthApi(req, env, user, path)) ?? (await autoApi(req, env, user, path, ctx)) ?? (await integrationsApi(req, env, user, path, ctx)) ?? (await extraApi(req, env, user, path, ctx));
   if (handled) return handled;
   const db = env.DB, M = req.method, isAdmin = user.role === "admin";
   const [res, idStr, sub, subId] = path;
@@ -48,7 +49,7 @@ export async function adminApi(req: Request, env: Env, user: User, path: string[
     const unreadSql = "(SELECT COUNT(*) FROM messages m WHERE m.contact_id = c.id AND m.direction = 'in' AND m.id > c.last_read_message_id)";
     if (q.get("unread") === "1") add(`${unreadSql} > 0`);
     const offset = Math.max(0, Number(q.get("offset")) || 0);
-    const { results } = await db.prepare(`SELECT c.id, c.phone_number_id, c.last_inbound_at, (SELECT direction FROM messages m WHERE m.contact_id = c.id ORDER BY m.id DESC LIMIT 1) AS last_dir, c.name, c.phone, c.username, c.company, c.stage, c.assigned_to, c.last_message_at, c.follow_up_at, c.closed, ${unreadSql} AS unread,
+    const { results } = await db.prepare(`SELECT c.id, c.phone_number_id, c.email, c.opted_in, c.deal_value, c.last_inbound_at, (SELECT direction FROM messages m WHERE m.contact_id = c.id ORDER BY m.id DESC LIMIT 1) AS last_dir, c.name, c.phone, c.username, c.company, c.stage, c.assigned_to, c.last_message_at, c.follow_up_at, c.closed, ${unreadSql} AS unread,
         (SELECT COALESCE(body, '[' || type || ']') FROM messages m WHERE m.contact_id = c.id ORDER BY m.id DESC LIMIT 1) AS preview,
         (SELECT group_concat(tag_id) FROM contact_tags ct WHERE ct.contact_id = c.id) AS tag_ids
       FROM contacts c ${where.length ? "WHERE " + where.join(" AND ") : ""}

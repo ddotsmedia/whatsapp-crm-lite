@@ -265,5 +265,15 @@ try {
   await api(`sequences/${seq.id}/stop`, "POST");
   assert.ok((await api(`scheduled?contact_id=${bu.id}`)).body.some((x) => x.status === "cancelled"), "stop cancels pending steps");
   assert.equal((await fetch(BASE + "/widget.js")).status, 200);
+
+  // ---- Round 5: reports + bulk actions ----
+  const rep = (await api("reports?days=30")).body;
+  assert.ok(rep.heat.length && rep.daily.length && rep.stages.length && rep.agents.length === 2, "reports data");
+  const ids = (await api("contacts?status=all")).body.items.slice(0, 3).map((x) => x.id);
+  assert.equal((await api("contacts/bulk", "POST", { ids, action: "tag", value: "Bulk" })).body.count, 3);
+  assert.equal((await api(`contacts?tag=${(await api("me")).body.tags.find((t) => t.name === "Bulk").id}&status=all`)).body.items.length, 3, "bulk tag");
+  await api("contacts/bulk", "POST", { ids, action: "stage", value: "customer" });
+  assert.equal((await api("contacts?stage=customer&status=all")).body.items.length, 3, "bulk stage");
+  assert.equal((await api("contacts/bulk", "POST", { ids, action: "nope" })).status, 400);
   console.log("e2e: all checks passed");
 } finally { stop(); }

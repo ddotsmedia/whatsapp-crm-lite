@@ -30,6 +30,14 @@ Runs as a Cloudflare-Workers-style app (D1/SQLite) and can run entirely on your 
 - A WhatsApp click-to-chat link generator and a website chat button (`/widget.js`).
 - `/shortcut` + Tab quick replies and dark mode.
 
+**Round 5 (done): a redesigned interface.**
+- A sidebar layout with contact avatars, read ticks, day separators, toasts, and light and dark themes.
+- A Home page with a setup checklist and progress ring.
+- A Contacts table with bulk tag, stage, assign, done and opt-in actions.
+- A Reports page with a message-volume chart, a "when customers message you" heatmap, and charts for tags, deal value, agents and message types.
+- Dashboard charts and usage meters.
+- WhatsApp phone previews for templates, broadcasts and the website button.
+
 **Sending is simulated by default** (`SEND_MODE = "simulate"`). Replies are recorded but never sent to Meta, so nothing is delivered or billed. Set `SEND_MODE = "live"` with a `WHATSAPP_ACCESS_TOKEN` only when you are ready.
 
 ## Run locally

@@ -13,7 +13,19 @@ Stack: Cloudflare Worker + D1 + static admin page. Official Meta WhatsApp Cloud 
 5. Approve publishes through the target's import endpoint with a stable `Idempotency-Key`. A guarded status transition means double clicks or retries create one job. Failures show as `publish_failed` with a retry button.
 6. Attachments are streamed from Meta's media API to signed-in admins only (needs `WHATSAPP_ACCESS_TOKEN`); nothing is stored or made public.
 
-## Setup
+## Run locally (no Cloudflare account needed)
+
+```sh
+npm install
+cp .dev.vars.example .dev.vars
+npx wrangler d1 migrations apply whatsapp-crm-lite --local
+node scripts/create-admin.mjs you@example.com 'a-long-password' admin   # run the printed SQL with:
+npx wrangler d1 execute whatsapp-crm-lite --local --command "<printed SQL>"
+npx wrangler dev        # http://localhost:8787 (runs entirely on your PC)
+node scripts/send-test-message.mjs "Accountant required, ABC Trading, Dubai, AED 4000-5000, hr@abc.example"
+```
+
+## Setup (production)
 
 ```sh
 npm install

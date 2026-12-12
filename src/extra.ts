@@ -27,7 +27,7 @@ export async function getSettings(env: Env): Promise<Record<string, string>> {
   const { results } = await env.DB.prepare("SELECT key, value FROM settings").all<any>();
   return { away_enabled: "0", away_message: "Thanks for your message! We're currently closed and will reply during business hours.",
     hours_start: "09:00", hours_end: "18:00", work_days: "1,2,3,4,5,6", tz_offset_minutes: "240",
-    auto_assign: "0", assign_roles: "all", csat_enabled: "0", csat_question: "Thanks for contacting us! How did we do?", custom_fields: "", ...Object.fromEntries(results.map((r) => [r.key, r.value])) };
+    auto_assign: "0", assign_roles: "all", csat_enabled: "0", csat_question: "Thanks for contacting us! How did we do?", custom_fields: "", sla_minutes: "30", ...Object.fromEntries(results.map((r) => [r.key, r.value])) };
 }
 export function isOpen(s: Record<string, string>, now = new Date()) {
   const local = new Date(now.getTime() + Number(s.tz_offset_minutes || 0) * 60000);
@@ -50,7 +50,9 @@ export async function extraApi(req: Request, env: Env, user: User, path: string[
     const one = (sql: string, ...args: unknown[]) => db.prepare(sql).bind(...args).first<any>();
     const [contacts, msgs, resp] = await Promise.all([
       one(`SELECT COUNT(*) AS total, SUM(created_at >= date('now')) AS today, SUM(created_at >= date('now','-6 days')) AS week, SUM(created_at >= date('now','-29 days')) AS month,
-        SUM(closed = 0 AND blocked = 0) AS open, SUM(follow_up_at IS NOT NULL AND follow_up_at <= date('now') AND closed = 0) AS follow_ups_due FROM contacts`),
+        SUM(closed = 0 AND blocked = 0) AS open, SUM(follow_up_at IS NOT NULL AND follow_up_at <= date('now') AND closed = 0) AS follow_ups_due,
+        SUM(closed = 0 AND blocked = 0 AND last_inbound_at < ?1 AND (SELECT direction FROM messages m WHERE m.contact_id = contacts.id ORDER BY m.id DESC LIMIT 1) = 'in') AS waiting,
+        SUM(CASE WHEN closed = 0 THEN deal_value END) AS open_pipeline_value FROM contacts`, new Date(Date.now() - Number((await getSettings(env)).sla_minutes || 30) * 60000).toISOString()),
       one(`SELECT SUM(direction = 'in') AS received, SUM(direction = 'out') AS sent FROM messages WHERE created_at >= date('now','-6 days')`),
       // Average minutes from an inbound message to the next outbound reply, last 30 days.
       one(`SELECT ROUND(AVG((julianday(o.created_at) - julianday(i.created_at)) * 1440)) AS avg_first_response_min FROM messages i
@@ -94,7 +96,7 @@ export async function extraApi(req: Request, env: Env, user: User, path: string[
     if (M === "PUT") {
       if (!isAdmin) return json({ error: "forbidden" }, 403);
       const b = ((await req.json().catch(() => ({}))) ?? {}) as Record<string, any>;
-      const allowed = ["away_enabled", "away_message", "hours_start", "hours_end", "work_days", "tz_offset_minutes", "auto_assign", "assign_roles", "csat_enabled", "csat_question", "custom_fields"];
+      const allowed = ["away_enabled", "away_message", "hours_start", "hours_end", "work_days", "tz_offset_minutes", "auto_assign", "assign_roles", "csat_enabled", "csat_question", "custom_fields", "sla_minutes"];
       const stmts = allowed.filter((k) => k in b).map((k) => db.prepare("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(k, String(b[k]).slice(0, 1000)));
       if (stmts.length) await db.batch(stmts);
       return json({ ok: true });

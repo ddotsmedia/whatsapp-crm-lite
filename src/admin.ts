@@ -6,11 +6,12 @@ import { emit, integrationsApi } from "./connectors";
 import { extraApi } from "./extra";
 import { autoApi, numbers } from "./auto";
 import { customFields, sendCsat } from "./engage";
+import { growthApi, slaMinutes } from "./growth";
 
-const CONTACT_FIELDS = ["name", "email", "company", "notes", "stage", "assigned_to", "blocked", "closed", "follow_up_at", "opted_in"] as const;
+const CONTACT_FIELDS = ["name", "email", "company", "notes", "stage", "assigned_to", "blocked", "closed", "follow_up_at", "opted_in", "deal_value"] as const;
 
 export async function adminApi(req: Request, env: Env, user: User, path: string[], ctx: ExecutionContext): Promise<Response> {
-  const handled = (await autoApi(req, env, user, path, ctx)) ?? (await integrationsApi(req, env, user, path, ctx)) ?? (await extraApi(req, env, user, path, ctx));
+  const handled = (await growthApi(req, env, user, path)) ?? (await autoApi(req, env, user, path, ctx)) ?? (await integrationsApi(req, env, user, path, ctx)) ?? (await extraApi(req, env, user, path, ctx));
   if (handled) return handled;
   const db = env.DB, M = req.method, isAdmin = user.role === "admin";
   const [res, idStr, sub, subId] = path;
@@ -21,7 +22,7 @@ export async function adminApi(req: Request, env: Env, user: User, path: string[
   if (res === "me" && M === "GET") {
     const users = await db.prepare("SELECT id, email, role, disabled FROM admin_users ORDER BY email").all();
     const tags = await db.prepare("SELECT id, name, color FROM tags ORDER BY name").all();
-    return json({ ...user, stages, users: users.results, tags: tags.results, numbers: numbers(env), custom_fields: await customFields(env) });
+    return json({ ...user, stages, users: users.results, tags: tags.results, numbers: numbers(env), custom_fields: await customFields(env), sla_minutes: await slaMinutes(env) });
   }
 
   // ---- Inbox: conversations (one per contact) with search and filters ----
@@ -41,11 +42,13 @@ export async function adminApi(req: Request, env: Env, user: User, path: string[
     if (q.get("blocked") !== "1") add("c.blocked = 0");
     const st = q.get("status") || "open";
     if (st === "open") add("c.closed = 0"); else if (st === "closed") add("c.closed = 1");
+    const lastDir = "(SELECT direction FROM messages m WHERE m.contact_id = c.id ORDER BY m.id DESC LIMIT 1)";
+    if (q.get("waiting") === "1") add(`${lastDir} = 'in' AND c.last_inbound_at < ?`, new Date(Date.now() - (await slaMinutes(env) || 30) * 60000).toISOString());
     if (q.get("followup") === "1") add("c.follow_up_at IS NOT NULL AND c.follow_up_at <= date('now')");
     const unreadSql = "(SELECT COUNT(*) FROM messages m WHERE m.contact_id = c.id AND m.direction = 'in' AND m.id > c.last_read_message_id)";
     if (q.get("unread") === "1") add(`${unreadSql} > 0`);
     const offset = Math.max(0, Number(q.get("offset")) || 0);
-    const { results } = await db.prepare(`SELECT c.id, c.phone_number_id, c.name, c.phone, c.username, c.company, c.stage, c.assigned_to, c.last_message_at, c.follow_up_at, c.closed, ${unreadSql} AS unread,
+    const { results } = await db.prepare(`SELECT c.id, c.phone_number_id, c.last_inbound_at, (SELECT direction FROM messages m WHERE m.contact_id = c.id ORDER BY m.id DESC LIMIT 1) AS last_dir, c.name, c.phone, c.username, c.company, c.stage, c.assigned_to, c.last_message_at, c.follow_up_at, c.closed, ${unreadSql} AS unread,
         (SELECT COALESCE(body, '[' || type || ']') FROM messages m WHERE m.contact_id = c.id ORDER BY m.id DESC LIMIT 1) AS preview,
         (SELECT group_concat(tag_id) FROM contact_tags ct WHERE ct.contact_id = c.id) AS tag_ids
       FROM contacts c ${where.length ? "WHERE " + where.join(" AND ") : ""}
@@ -84,6 +87,7 @@ export async function adminApi(req: Request, env: Env, user: User, path: string[
       const vals = keys.map((k) => {
         const v = b[k];
         if (k === "assigned_to") return v ? Number(v) : null;
+        if (k === "deal_value") return v === "" || v == null || !Number.isFinite(Number(v)) ? null : Number(v);
         if (k === "blocked" || k === "closed" || k === "opted_in") return v ? 1 : 0;
         if (k === "follow_up_at") return /^\d{4}-\d{2}-\d{2}$/.test(String(v ?? "")) ? String(v) : null;
         return v === "" || v == null ? null : String(v).slice(0, k === "notes" ? 5000 : 200);

@@ -4,6 +4,7 @@ import { emit } from "./connectors";
 import { maybeAutoReply } from "./extra";
 import { keywordReply } from "./auto";
 import { autoAssign, recordCsat } from "./engage";
+import { handleFlow } from "./growth";
 
 const MAX_BODY = 1_000_000;
 
@@ -118,5 +119,6 @@ async function saveMessage(env: Env, pnid: string, waUser: string, m: any, c: an
   if (await recordCsat(env, contactId, m)) return;
   await autoAssign(env, contactId);
   await emit(env, ctx, "message.received", { contact_id: contactId, wa_message_id: m.id, type: m.type, body });
-  if (optOut === null && !(await keywordReply(env, contactId, body, ctx))) await maybeAutoReply(env, contactId, ctx);
+  if (optOut !== null || (await handleFlow(env, contactId, m, body, ctx))) return;
+  if (!(await keywordReply(env, contactId, body, ctx))) await maybeAutoReply(env, contactId, ctx);
 }

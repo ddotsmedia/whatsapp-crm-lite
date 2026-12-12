@@ -22,6 +22,14 @@ Runs as a Cloudflare-Workers-style app (D1/SQLite) and can run entirely on your 
 
 **Round 3 (done):** WhatsApp reply buttons (up to 3) and lists (up to 10). Automatic assignment of new conversations to the least busy person. Custom contact fields, editable in the side panel and mapped from CSV columns of the same name. A Good / Okay / Bad satisfaction survey when a chat is marked done, with ratings shown on the dashboard and per agent. Internal team notes shown inside the conversation.
 
+**Round 4 (done, based on features common in other WhatsApp CRMs):**
+- Chatbot menu flows started by a keyword. Each flow has steps with buttons, and steps can add tags, set the stage, assign the chat, or hand over to a person.
+- A deals pipeline board with drag and drop and deal values.
+- Alerts for chats waiting longer than a set time without a reply.
+- Follow-up drip sequences.
+- A WhatsApp click-to-chat link generator and a website chat button (`/widget.js`).
+- `/shortcut` + Tab quick replies and dark mode.
+
 **Sending is simulated by default** (`SEND_MODE = "simulate"`). Replies are recorded but never sent to Meta, so nothing is delivered or billed. Set `SEND_MODE = "live"` with a `WHATSAPP_ACCESS_TOKEN` only when you are ready.
 
 ## Run locally

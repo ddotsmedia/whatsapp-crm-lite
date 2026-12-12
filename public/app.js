@@ -1,7 +1,7 @@
 "use strict";
 const $ = (s, r = document) => r.querySelector(s);
 const app = $("#app");
-const defaults = { assigned: "", stage: "", tag: "", unread: "", q: "", status: "open", followup: "", number: "" };
+const defaults = { assigned: "", stage: "", tag: "", unread: "", q: "", status: "open", followup: "", number: "", waiting: "" };
 let me = null, sel = null, lastUnread = -1, filters = { ...defaults };
 
 async function api(path, opts = {}) {
@@ -34,11 +34,13 @@ function showLogin() {
 async function loadMe() { me = (await api("me")).body; }
 async function start() {
   await loadMe();
-  [me.quick, me.templates] = await Promise.all([api("quick-replies").then((r) => r.body), api("templates").then((r) => r.body)]);
+  [me.quick, me.templates, me.sequences] = await Promise.all(["quick-replies", "templates", "sequences"].map((p) => api(p).then((r) => (Array.isArray(r.body) ? r.body : []))));
   if ("Notification" in window && Notification.permission === "default") Notification.requestPermission();
   setInterval(poll, 15000);
   $("#nav").replaceChildren(`${me.email} (${me.role === "admin" ? "admin" : "agent"})`,
-    el("button", { onclick: inbox }, "Inbox"), el("button", { onclick: dashboard }, "Dashboard"),
+    el("button", { onclick: inbox }, "Inbox"), el("button", { onclick: pipeline }, "Pipeline"), el("button", { onclick: dashboard }, "Dashboard"),
+    me.role === "admin" && el("button", { onclick: automation }, "Automation"), el("button", { onclick: tools }, "Tools"),
+    el("button", { title: "Dark mode", onclick: () => { document.body.classList.toggle("dark"); localStorage.dark = document.body.classList.contains("dark") ? "1" : ""; } }, "◐"),
     me.role === "admin" && el("button", { onclick: broadcasts }, "Broadcasts"), me.role === "admin" && el("button", { onclick: settings }, "Settings"),
     el("button", { onclick: async () => { await send("logout"); showLogin(); } }, "Sign out"));
   inbox();
@@ -54,6 +56,7 @@ async function inbox() {
     el("select", { name: "stage" }, opt("", "All stages", filters.stage), me.stages.map((s) => opt(s, s, filters.stage))),
     el("select", { name: "tag" }, opt("", "All tags", filters.tag), me.tags.map((t) => opt(t.id, t.name, filters.tag))),
     el("select", { name: "status" }, opt("open", "Open", filters.status), opt("closed", "Done", filters.status), opt("all", "Open + done", filters.status)),
+    el("label", {}, el("input", { type: "checkbox", name: "waiting", checked: filters.waiting === "1" }), `Waiting > ${me.sla_minutes || 30} min`),
     el("label", {}, el("input", { type: "checkbox", name: "followup", checked: filters.followup === "1" }), "Follow-up due"),
     el("label", {}, el("input", { type: "checkbox", name: "unread", checked: filters.unread === "1" }), "Unread only"),
     el("input", { type: "date", name: "from", title: "Last message from" }), el("input", { type: "date", name: "to", title: "Last message to" }),
@@ -71,7 +74,7 @@ async function loadList(offset = 0) {
   const box = $("#list"); if (!box) return;
   const rows = body.items.map((c) => el("div", { class: "conv" + (c.id === sel ? " sel" : ""), onclick: () => openContact(c.id) },
     el("b", {}, el("span", {}, c.name || c.phone || "@" + (c.username || "unknown")), c.unread ? el("span", { class: "badge" }, c.unread) : el("span", { class: "muted" }, when(c.last_message_at).split(",")[0])),
-    el("div", { class: "preview" }, c.preview || ""),
+    el("div", { class: "preview" }, c.last_dir === "in" && !c.closed && Date.now() - Date.parse(c.last_inbound_at) > (me.sla_minutes || 30) * 60000 ? el("span", { class: "late" }, "waiting " + Math.round((Date.now() - Date.parse(c.last_inbound_at)) / 60000) + "m") : null, " ", c.preview || ""),
     el("div", { class: "muted" }, c.stage, c.assigned_to ? " · " + userName(c.assigned_to) : "", " ", (c.tag_ids || "").split(",").filter(Boolean).map((id) => me.tags.find((t) => t.id == id)).filter(Boolean).map((t) => tagEl(t)))));
   offset ? box.append(...rows) : box.replaceChildren(...rows);
   if (!body.items.length && !offset) box.append(el("p", { class: "pad muted" }, "No conversations."));
@@ -101,7 +104,9 @@ async function openContact(id) {
     el("label", {}, "Assigned to", el("select", { onchange: (e) => save({ assigned_to: e.target.value }) }, opt("", "Unassigned", c.assigned_to), me.users.filter((u) => !u.disabled).map((u) => opt(u.id, u.email, c.assigned_to)))),
     el("label", {}, "Tags"), el("div", {}, d.tag_ids.map((tid) => me.tags.find((t) => t.id === tid)).filter(Boolean).map((t) => tagEl(t, async () => { await api(`contacts/${id}/tags/${t.id}`, { method: "DELETE" }); openContact(id); loadList(); }))),
     tagInput, el("datalist", { id: "taglist" }, me.tags.map((t) => el("option", { value: t.name }))),
-    field("name", "Name"), field("company", "Company"), field("email", "Email"),
+    field("name", "Name"), field("company", "Company"), field("email", "Email"), field("deal_value", "Deal value"),
+    me.sequences?.length ? el("label", {}, "Start follow-up sequence", el("select", { onchange: async (e) => { if (!e.target.value) return; const r = await send(`sequences/${e.target.value}/enroll`, { contact_ids: [id] }); alert(r.ok ? (r.body.enrolled ? "Enrolled" : "Already enrolled") : r.body.error); openContact(id); } },
+      opt("", "Choose…"), me.sequences.filter((q) => q.active).map((q) => opt(q.id, q.name)))) : null,
     me.custom_fields.map((k) => { const cur = JSON.parse(c.custom_json || "{}")[k] ?? ""; return el("label", {}, k, el("input", { value: cur, onchange: (e) => save({ custom: { [k]: e.target.value } }) })); }),
     field("notes", "Private notes", "textarea"),
     d.csat.length ? el("p", { class: "muted" }, "Survey: " + d.csat.map((x) => ["", "😞 Bad", "😐 Okay", "😊 Good"][x.rating]).join(", ")) : null,
@@ -140,7 +145,12 @@ function composer(id, d) {
     el("button", { onclick: async () => { const r = await send(`contacts/${id}/notes`, { body: $("#noteonly").value }); r.ok ? openContact(id) : (status.textContent = r.body.error); } }, "Add note")));
   if (d.contact.opted_out || d.contact.blocked) return box.append(el("span", { class: "muted" }, "Messaging disabled for this contact.")), box;
   if (d.window_open) {
-    const ta = el("textarea", { placeholder: "Type a reply (Ctrl+Enter to send)", style: "min-height:60px", onkeydown: (e) => { if (e.key === "Enter" && e.ctrlKey) go(payload()); } });
+    const ta = el("textarea", { placeholder: "Type a reply (Ctrl+Enter to send, /shortcut + Tab for quick replies)", style: "min-height:60px", onkeydown: (e) => {
+      if (e.key === "Enter" && e.ctrlKey) go(payload());
+      const m = e.key === "Tab" && /(^|\s)\/([\w-]+)$/.exec(ta.value);
+      const q = m && me.quick.find((x) => x.title.toLowerCase().replace(/\s+/g, "-").startsWith(m[2].toLowerCase()));
+      if (q) { e.preventDefault(); ta.value = ta.value.slice(0, ta.value.length - m[2].length - 1) + q.body.replaceAll("{{name}}", d.contact.name || ""); }
+    } });
     const optsIn = el("input", { placeholder: "Buttons: Yes, No, Maybe (optional, up to 10)", style: "flex:1" });
     const payload = () => { const o = optsIn.value.split(",").map((x) => x.trim()).filter(Boolean); return o.length ? { text: ta.value, options: o } : { text: ta.value }; };
     box.append(el("div", { class: "row" }, optsIn));
@@ -180,7 +190,7 @@ async function dashboard() {
   const max = Math.max(1, ...s.daily.map((d) => d.received + d.sent));
   app.replaceChildren(
     el("div", { class: "row", style: "flex-wrap:wrap" }, tile("New contacts today", s.contacts.today), tile("New contacts 7 days", s.contacts.week), tile("Open conversations", s.contacts.open),
-      tile("Follow-ups due", s.contacts.follow_ups_due), tile("Messages in (7d)", s.messages.received), tile("Messages out (7d)", s.messages.sent),
+      tile("Follow-ups due", s.contacts.follow_ups_due), tile("Waiting for reply", s.contacts.waiting), tile("Open pipeline value", Number(s.contacts.open_pipeline_value || 0).toLocaleString()), tile("Messages in (7d)", s.messages.received), tile("Messages out (7d)", s.messages.sent),
       tile("Avg first response", s.avg_first_response_min == null ? "–" : s.avg_first_response_min + " min"),
       tile(`Sent this month${s.usage.live ? "" : " (simulated)"}`, `${s.usage.service}/${s.usage.service_limit}`), tile("Broadcast this month", `${s.usage.marketing}/${s.usage.marketing_limit}`),
       tile("Satisfaction (30d)", s.csat.responses ? `${s.csat.good_pct}% good (${s.csat.responses})` : "–")),
@@ -192,6 +202,64 @@ async function dashboard() {
       el("div", { class: "card", style: "flex:1" }, el("h3", {}, "Pipeline"), el("table", {}, s.stages.map((x) => el("tr", {}, el("td", {}, x.stage), el("td", {}, x.n))))),
       el("div", { class: "card", style: "flex:2" }, el("h3", {}, "Team"), el("table", {}, el("tr", {}, ["Agent", "Assigned", "Open", "Replies (7d)", "Good ratings"].map((h) => el("th", {}, h))),
         s.agents.map((a) => el("tr", {}, el("td", {}, a.email), el("td", {}, a.assigned), el("td", {}, a.open ?? 0), el("td", {}, a.replies_week), el("td", {}, a.csat_good_pct == null ? "–" : a.csat_good_pct + "%")))))));
+}
+
+// ---------- Pipeline (deals board) ----------
+async function pipeline() {
+  const items = (await api("pipeline")).body;
+  const money = (v) => v == null ? "" : Number(v).toLocaleString();
+  app.replaceChildren(el("div", { class: "board" }, me.stages.map((st) => {
+    const lane = items.filter((c) => c.stage === st);
+    const box = el("div", { class: "lane", ondragover: (e) => e.preventDefault(), ondrop: async (e) => { await send(`contacts/${e.dataTransfer.getData("id")}`, { stage: st }, "PATCH"); pipeline(); } },
+      el("b", {}, `${st} (${lane.length}) · ${money(lane.reduce((a, c) => a + (c.deal_value || 0), 0))}`),
+      lane.map((c) => el("div", { class: "card", draggable: "true", ondragstart: (e) => e.dataTransfer.setData("id", c.id), ondblclick: () => { sel = c.id; inbox(); } },
+        el("b", {}, c.name || c.phone || "#" + c.id), el("div", { class: "muted" }, [c.company, money(c.deal_value), userName(c.assigned_to)].filter(Boolean).join(" · ")))));
+    return box;
+  })), el("p", { class: "muted" }, "Drag cards between stages. Double-click to open the conversation. Set deal values in the contact panel."));
+}
+
+// ---------- Automation: chatbot flows + sequences (admin) ----------
+const FLOW_EXAMPLE = JSON.stringify([
+  { id: "start", text: "Hi! How can we help?", options: [{ label: "Pricing", next: "pricing" }, { label: "Support", next: "support" }, { label: "Talk to a person", next: "human" }] },
+  { id: "pricing", text: "Our plans start at AED 99/month. Want a call?", options: [{ label: "Yes please", next: "human" }, { label: "No thanks", next: "bye" }], tag: "pricing" },
+  { id: "support", text: "Please describe the issue and an agent will reply soon.", stage: "qualified" },
+  { id: "human", text: "Connecting you with our team now.", handoff: true },
+  { id: "bye", text: "Thanks! Message us anytime." }], null, 2);
+async function automation() {
+  const [flows, seqs] = await Promise.all([api("flows"), api("sequences")]).then((r) => r.map((x) => x.body));
+  const flowForm = (f) => el("form", { onsubmit: async (e) => { e.preventDefault(); const d = Object.fromEntries(new FormData(e.target)); let steps; try { steps = JSON.parse(d.steps); } catch { return alert("Steps must be valid JSON"); }
+      const r = await send(f ? `flows/${f.id}` : "flows", { name: d.name, trigger_keyword: d.trigger_keyword, steps }, f ? "PUT" : "POST"); r.ok ? automation() : alertErr(r); } },
+    el("div", { class: "row" }, el("input", { name: "name", placeholder: "Flow name", required: true, value: f?.name ?? "" }), el("input", { name: "trigger_keyword", placeholder: "Trigger keyword, e.g. menu", value: f?.trigger_keyword ?? "" })),
+    el("textarea", { name: "steps", style: "min-height:180px;font-family:monospace;font-size:12px" }, f ? JSON.stringify(JSON.parse(f.steps), null, 2) : FLOW_EXAMPLE), el("button", { class: "primary" }, f ? "Save flow" : "Create flow"));
+  const seqForm = el("form", { onsubmit: async (e) => { e.preventDefault(); const d = Object.fromEntries(new FormData(e.target));
+      const steps = d.steps.split("\n").map((l) => l.trim()).filter(Boolean).map((l) => { const [h, ...rest] = l.split("|"); const t = rest.join("|").trim(); const tm = /^template:(\d+)$/.exec(t); return tm ? { delay_hours: Number(h), template_id: Number(tm[1]) } : { delay_hours: Number(h), text: t }; });
+      const r = await send("sequences", { name: d.name, steps }); r.ok ? automation() : alertErr(r); } },
+    el("input", { name: "name", placeholder: "Sequence name", required: true }),
+    el("textarea", { name: "steps", placeholder: "One step per line: hours after previous step | message (or template:ID)\n0 | Thanks for your interest!\n24 | Did you have any questions?\n72 | template:1" }),
+    el("button", { class: "primary" }, "Create sequence"));
+  app.replaceChildren(
+    el("div", { class: "card" }, el("h3", {}, "Chatbot flows"), el("p", { class: "muted" }, "A flow starts when a customer sends its trigger keyword. Each step sends text with up to 10 buttons; a button goes to the step named in next. Optional per step: tag, stage, assign (user id), handoff (stop the bot). Unrecognised answers hand over to your team."),
+      flows.map((f) => el("details", {}, el("summary", {}, `${f.name} · keyword "${f.trigger_keyword || "-"}" · ${f.runs} runs · ${f.active ? "active" : "paused"} `,
+        el("button", { onclick: async () => { await send(`flows/${f.id}`, { active: !f.active }, "PATCH"); automation(); } }, f.active ? "Pause" : "Resume"), " ",
+        el("button", { class: "danger", onclick: async () => { if (confirm("Delete flow?")) { await api(`flows/${f.id}`, { method: "DELETE" }); automation(); } } }, "Delete")), flowForm(f))),
+      el("details", {}, el("summary", {}, "New flow"), flowForm(null))),
+    el("div", { class: "card" }, el("h3", {}, "Follow-up sequences"), el("p", { class: "muted" }, "Timed series of messages. Enroll contacts from the contact panel or by tag. Text steps only send inside the 24-hour window; use templates for later steps."),
+      el("table", {}, seqs.map((q) => el("tr", {}, el("td", {}, q.name), el("td", {}, JSON.parse(q.steps).length + " steps"), el("td", {}, `${q.enrolled} enrolled, ${q.sent} sent`), el("td", {}, q.active ? "active" : "stopped"),
+        el("td", {}, q.active && el("select", { onchange: async (e) => { if (!e.target.value) return; const r = await send(`sequences/${q.id}/enroll`, { tag_id: e.target.value }); alert(r.ok ? `Enrolled ${r.body.enrolled}` : r.body.error); automation(); } }, opt("", "Enroll tag…"), me.tags.map((t) => opt(t.id, t.name)))),
+        el("td", {}, q.active && el("button", { class: "danger", onclick: async () => { await send(`sequences/${q.id}/stop`); automation(); } }, "Stop"))))), seqForm));
+}
+
+// ---------- Tools: click-to-chat link + website button ----------
+function tools() {
+  const out = el("div");
+  const f = el("form", { oninput: () => render() }, el("label", {}, "Your WhatsApp number (international, digits only)", el("input", { name: "phone", placeholder: "9715XXXXXXXX" })),
+    el("label", {}, "Pre-filled message", el("input", { name: "text", placeholder: "Hello, I'd like to know more" })), el("label", {}, "Button label", el("input", { name: "label", value: "Chat with us" })));
+  const render = () => { const d = Object.fromEntries(new FormData(f)); const ph = d.phone.replace(/\D/g, ""); if (!ph) return out.replaceChildren();
+    const link = `https://wa.me/${ph}${d.text ? "?text=" + encodeURIComponent(d.text) : ""}`;
+    const snippet = `<script src="${location.origin}/widget.js" data-phone="${ph}" data-text="${d.text.replace(/"/g, "&quot;")}" data-label="${d.label.replace(/"/g, "&quot;")}" async><\/script>`.replace("<\\/", "</");
+    out.replaceChildren(el("label", {}, "Click-to-chat link (use in ads, emails, social bios, or turn into a QR code)"), el("input", { readonly: true, value: link, onclick: (e) => e.target.select() }),
+      el("label", {}, "Website chat button (paste before </body>)"), el("textarea", { readonly: true, onclick: (e) => e.target.select() }, snippet)); };
+  app.replaceChildren(el("div", { class: "card" }, el("h3", {}, "WhatsApp link and website button"), f, out));
 }
 
 // ---------- Broadcasts (admin) ----------
@@ -238,6 +306,7 @@ async function settings() {
       el("label", { class: "row" }, el("input", { type: "checkbox", name: "csat_enabled", checked: st.csat_enabled === "1", style: "width:auto" }), "Send a Good / Okay / Bad survey when a conversation is marked done"),
       el("label", {}, "Survey question", el("input", { name: "csat_question", value: st.csat_question })),
       el("label", {}, "Custom contact fields (comma separated, e.g. City, Budget, Source)", el("input", { name: "custom_fields", value: st.custom_fields })),
+      el("label", {}, "Flag chats waiting for a reply longer than (minutes)", el("input", { name: "sla_minutes", type: "number", min: 1, value: st.sla_minutes })),
       el("button", { class: "primary" }, "Save"))),
     el("div", { class: "card" }, el("h3", {}, "Keyword auto-replies"), el("p", { class: "muted" }, "When an incoming message matches, the reply is sent automatically (first matching rule wins; replaces the away message)."),
       el("table", {}, rules.map((r) => el("tr", {}, el("td", {}, `${r.match}: "${r.keyword}"`), el("td", { class: "muted" }, r.reply), el("td", {}, `${r.hits} hits`),
@@ -271,4 +340,5 @@ async function settings() {
     el("div", { class: "card" }, el("h3", {}, "Tags"), tags.length ? tags : el("p", { class: "muted" }, "Tags are created from a conversation."), el("p", { class: "muted" }, "Pipeline stages: " + me.stages.join(" → ") + " (set STAGES in wrangler.toml)")));
 }
 
+if (localStorage.dark) document.body.classList.add("dark");
 api("me").then((r) => (r.ok ? start() : showLogin())).catch(() => {});

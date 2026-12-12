@@ -219,5 +219,51 @@ try {
   const after3 = (await api(`contacts/${r3.id}`)).body;
   assert.deepEqual([after3.csat[0].rating, after3.contact.closed], [3, 1], "rating stored, chat stays done");
   assert.equal((await api("stats")).body.csat.responses, 1);
+
+  // ---- Round 4: chatbot flows, deals, response-time alerts, sequences, widget ----
+  assert.equal((await api("flows", "POST", { name: "bad", steps: [{ id: "a", text: "x", options: [{ label: "go", next: "missing" }] }] })).status, 400);
+  const steps = [
+    { id: "start", text: "How can we help?", options: [{ label: "Pricing", next: "pricing" }, { label: "Support", next: "support" }] },
+    { id: "pricing", text: "Plans start at 99", options: [{ label: "Call me", next: "human" }, { label: "No thanks", next: "bye" }], tag: "pricing" },
+    { id: "support", text: "Describe the issue", stage: "qualified" }, { id: "human", text: "Connecting you", handoff: true }, { id: "bye", text: "Bye!" }];
+  assert.equal((await api("flows", "POST", { name: "Main menu", trigger_keyword: "Menu", steps })).status, 200);
+  const flow = (await api("flows")).body[0];
+  const say = (id, body, extra = {}) => hook(evt("PN1", [{ id, from_user_id: "AE.40", timestamp: String(Math.floor(Date.now() / 1000)), type: "text", text: { body }, ...extra }], [{ user_id: "AE.40", profile: { name: "Bot User" } }]));
+  await say("wamid.40", "menu");
+  const bu = (await api("contacts?q=Bot+User")).body.items[0];
+  let bm = (await api(`contacts/${bu.id}`)).body;
+  assert.match(bm.messages.at(-1).body, /How can we help\?/); assert.equal(bm.contact.flow_step, "start");
+  await hook(evt("PN1", [{ id: "wamid.41", from_user_id: "AE.40", timestamp: String(Math.floor(Date.now() / 1000)), type: "interactive", interactive: { type: "button_reply", button_reply: { id: `flow_${flow.id}_start_0`, title: "Pricing" } } }], [{ user_id: "AE.40" }]));
+  bm = (await api(`contacts/${bu.id}`)).body;
+  assert.match(bm.messages.at(-1).body, /Plans start at 99/); assert.equal(bm.contact.flow_step, "pricing");
+  assert.ok((await api("me")).body.tags.some((t) => t.name === "pricing"), "flow step tags contact");
+  await say("wamid.42", "2"); // typed option number -> "No thanks" -> bye
+  bm = (await api(`contacts/${bu.id}`)).body;
+  assert.equal(bm.messages.at(-1).body, "Bye!"); assert.equal(bm.contact.flow_id, null, "flow ends");
+  await say("wamid.43", "menu"); await say("wamid.44", "something else");
+  bm = (await api(`contacts/${bu.id}`)).body;
+  assert.equal(bm.contact.flow_id, null, "unrecognised answer hands over"); assert.equal(bm.messages.at(-1).direction, "in");
+  assert.equal((await api("flows")).body[0].runs, 2);
+
+  await api(`contacts/${bu.id}`, "PATCH", { deal_value: "2500", stage: "qualified" });
+  assert.equal((await api("pipeline")).body.find((x) => x.id === bu.id).deal_value, 2500);
+  assert.ok((await api("stats")).body.contacts.open_pipeline_value >= 2500);
+
+  await api("settings", "PUT", { sla_minutes: "30" });
+  await hook(evt("PN1", [{ id: "wamid.50", from_user_id: "AE.50", timestamp: String(Math.floor(Date.now() / 1000) - 7200), type: "text", text: { body: "anyone?" } }], [{ user_id: "AE.50", profile: { name: "Waiting Guy" } }]));
+  const waiting = (await api("contacts?waiting=1")).body.items;
+  assert.ok(waiting.some((x) => x.name === "Waiting Guy") && !waiting.some((x) => x.id === bu.id), "waiting filter");
+  assert.ok((await api("stats")).body.contacts.waiting >= 1);
+
+  assert.equal((await api("sequences", "POST", { name: "Onboarding", steps: [{ delay_hours: 0, text: "Welcome aboard" }, { delay_hours: 24, text: "Day 2 tips" }] })).status, 200);
+  const seq = (await api("sequences")).body[0];
+  assert.equal((await agent(`sequences/${seq.id}/enroll`, "POST", { contact_ids: [bu.id] })).body.enrolled, 1, "agents can enroll");
+  assert.equal((await api(`sequences/${seq.id}/enroll`, "POST", { contact_ids: [bu.id] })).body.enrolled, 0, "enroll once");
+  await api("scheduled/run", "POST");
+  assert.ok((await api(`contacts/${bu.id}`)).body.messages.some((m) => m.body === "Welcome aboard"));
+  assert.deepEqual((await api("sequences")).body[0].sent, 1);
+  await api(`sequences/${seq.id}/stop`, "POST");
+  assert.ok((await api(`scheduled?contact_id=${bu.id}`)).body.some((x) => x.status === "cancelled"), "stop cancels pending steps");
+  assert.equal((await fetch(BASE + "/widget.js")).status, 200);
   console.log("e2e: all checks passed");
 } finally { stop(); }

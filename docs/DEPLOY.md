@@ -51,7 +51,7 @@ Tip: add the backup command to a daily cron job and copy `./backups` off the ser
 
 ## Keeping disk use small
 
-- The app image is built on `node:22-alpine` in two stages. Only compiled code and production dependencies (about 20 MB) are copied in; TypeScript, npm, tests, sources and docs are left out. Expect roughly **190 MB on disk**, or about 65 MB to download, plus about 50 MB for `caddy:2-alpine`.
+- The app image is built on `node:22-alpine` in two stages. Only compiled code and production dependencies (about 20 MB) are copied in; TypeScript, npm, tests, sources and docs are left out. The final image measures about **265 MB on disk** (most of that is the Node.js runtime itself), plus about 50 MB for `caddy:2-alpine`.
 - Container logs are capped at 3 × 10 MB per service.
 - Check usage any time with `docker system df`. `docker system prune -f` removes stopped containers, unused images and build cache, but keeps your data volumes.
 

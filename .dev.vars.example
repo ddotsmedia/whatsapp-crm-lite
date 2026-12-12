@@ -1,0 +1,4 @@
+WEBHOOK_VERIFY_TOKEN=choose-a-long-random-string
+META_APP_SECRET=from-meta-app-settings
+WHATSAPP_ACCESS_TOKEN=
+DDOTSJOBS_IMPORT_TOKEN=

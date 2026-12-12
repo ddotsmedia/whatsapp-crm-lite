@@ -1,0 +1,38 @@
+import { Env, json } from "./env";
+import { randomToken, sha256, verifyPassword } from "./crypto";
+
+export interface User { id: number; email: string; role: "reviewer" | "admin" }
+const COOKIE = "wcl_session";
+const TTL_HOURS = 12;
+
+export async function login(req: Request, env: Env): Promise<Response> {
+  const { email, password } = (await req.json().catch(() => ({}))) as any;
+  if (typeof email !== "string" || typeof password !== "string") return json({ error: "bad_request" }, 400);
+  const u = await env.DB.prepare("SELECT id, password_hash FROM admin_users WHERE email = ? AND disabled = 0")
+    .bind(email.trim().toLowerCase()).first<{ id: number; password_hash: string }>();
+  // Always run a hash so response time doesn't reveal whether the email exists.
+  const ok = await verifyPassword(password, u?.password_hash ?? "pbkdf2$100000$00$00");
+  if (!u || !ok) return json({ error: "invalid_login" }, 401);
+  const token = randomToken();
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM admin_sessions WHERE expires_at < datetime('now')"),
+    env.DB.prepare(`INSERT INTO admin_sessions (token_hash, user_id, expires_at) VALUES (?, ?, datetime('now', '+${TTL_HOURS} hours'))`)
+      .bind(await sha256(token), u.id),
+  ]);
+  return json({ ok: true }, 200, { "set-cookie": `${COOKIE}=${token}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=${TTL_HOURS * 3600}` });
+}
+
+export async function logout(req: Request, env: Env): Promise<Response> {
+  const t = token(req);
+  if (t) await env.DB.prepare("DELETE FROM admin_sessions WHERE token_hash = ?").bind(await sha256(t)).run();
+  return json({ ok: true }, 200, { "set-cookie": `${COOKIE}=; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=0` });
+}
+
+export async function currentUser(req: Request, env: Env): Promise<User | null> {
+  const t = token(req);
+  if (!t) return null;
+  return env.DB.prepare(`SELECT u.id, u.email, u.role FROM admin_sessions s JOIN admin_users u ON u.id = s.user_id
+    WHERE s.token_hash = ? AND s.expires_at > datetime('now') AND u.disabled = 0`).bind(await sha256(t)).first<User>();
+}
+
+const token = (req: Request) => /(?:^|;\s*)wcl_session=([a-f0-9]{64})/.exec(req.headers.get("cookie") ?? "")?.[1];

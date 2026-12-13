@@ -4,91 +4,95 @@
 <link rel="icon" href="/icon.svg"><link rel="stylesheet" href="/home.css"></head>
 <body>
 <header class="hero">
-  <nav><span class="brand"><img src="/icon.svg" alt="" width="28" height="28"> CRM Lite</span><a class="cta ghost" href="#features">Features</a></nav>
+  <nav><a class="brand" href="/"><img src="/icon.svg" alt="" width="30" height="30"> CRM Lite</a>
+    <div class="links"><a href="#features">Features</a><a href="/docs">API</a><a class="cta" href="/admin/">Sign in</a></div></nav>
   <div class="hero-in">
     <p class="pill">Self-hosted · WhatsApp first · Team inbox</p>
-    <h1>Every customer chat, one calm inbox.</h1>
-    <p class="lead">CRM Lite turns WhatsApp into a shared team inbox with contacts, automation, broadcasts, orders and reports. Browse every feature below.</p>
-    <div class="search"><input id="q" type="search" placeholder="Search features, e.g. broadcast, chatbot, payments" aria-label="Search features"><span id="count"></span></div>
-    <div class="chips" id="chips"></div>
+    <h1>Every customer chat,<br><span>one calm inbox.</span></h1>
+    <p class="lead">CRM Lite turns WhatsApp into a shared team inbox with contacts, automation, broadcasts, orders and reports. Click any feature to open it.</p>
+    <div class="actions"><a class="btn" href="/admin/">Open the CRM</a><a class="btn ghost" href="#features">Browse features ↓</a></div>
+    <ul class="stats"><li><b>57</b>features</li><li><b>8</b>areas</li><li><b>0</b>monthly fees</li></ul>
   </div>
 </header>
-<main id="features">
-  <section data-cat="Inbox &amp; chat"><h2><span class="ic">💬</span>Inbox &amp; chat</h2><div class="grid">
-    <article><b>Shared team inbox</b><p>One conversation per contact, unread counts, read ticks, day separators and live updates.</p></article>
-    <article><b>Reply in the 24h window</b><p>Free text inside the window, approved templates with parameters outside it.</p></article>
-    <article><b>Media &amp; files</b><p>Send and receive images, documents and voice notes with type and size checks.</p></article>
-    <article><b>Buttons &amp; lists</b><p>Interactive reply buttons (up to 3) and list messages (up to 10).</p></article>
-    <article><b>Quick replies</b><p>Saved answers with {{name}} fill-in and /shortcut + Tab.</p></article>
-    <article><b>Snooze, pin &amp; star</b><p>Snooze chats, pin important ones, star messages and search all messages.</p></article>
-    <article><b>Internal notes</b><p>Private team notes inside the conversation, invisible to the customer.</p></article>
-    <article><b>Collision warning</b><p>See live when another agent is viewing the same chat.</p></article>
-    <article><b>Website live chat</b><p>Embeddable chat that lands in the same inbox.</p></article>
-    <article><b>Telegram channel</b><p>Telegram chats appear alongside WhatsApp ones.</p></article>
+<div class="toolbar" id="features"><div class="search"><input id="q" type="search" placeholder="Search features, e.g. broadcast, chatbot, payments" aria-label="Search features"><span id="count"></span></div>
+  <div class="chips" id="chips"></div></div>
+<main>
+  <section id="inbox" data-cat="Inbox &amp; chat"><div class="sec-h"><span class="ic">💬</span><h2>Inbox &amp; chat</h2><span class="n"></span></div><div class="grid">
+    <a class="card" href="/admin/#inbox"><b>Shared team inbox</b><p>One conversation per contact, unread counts, read ticks, day separators and live updates.</p><span class="go">Open →</span></a>
+    <a class="card" href="/admin/#inbox"><b>Reply in the 24h window</b><p>Free text inside the window, approved templates with parameters outside it.</p><span class="go">Open →</span></a>
+    <a class="card" href="/admin/#inbox"><b>Media &amp; files</b><p>Send and receive images, documents and voice notes with type and size checks.</p><span class="go">Open →</span></a>
+    <a class="card" href="/admin/#inbox"><b>Buttons &amp; lists</b><p>Interactive reply buttons (up to 3) and list messages (up to 10).</p><span class="go">Open →</span></a>
+    <a class="card" href="/admin/#inbox"><b>Quick replies</b><p>Saved answers with {{name}} fill-in and /shortcut + Tab.</p><span class="go">Open →</span></a>
+    <a class="card" href="/admin/#inbox"><b>Snooze, pin &amp; star</b><p>Snooze chats, pin important ones, star messages and search all messages.</p><span class="go">Open →</span></a>
+    <a class="card" href="/admin/#inbox"><b>Internal notes</b><p>Private team notes inside the conversation, invisible to the customer.</p><span class="go">Open →</span></a>
+    <a class="card" href="/admin/#inbox"><b>Collision warning</b><p>See live when another agent is viewing the same chat.</p><span class="go">Open →</span></a>
+    <a class="card" href="/admin/#tools"><b>Website live chat</b><p>Embeddable chat that lands in the same inbox.</p><span class="go">Open →</span></a>
+    <a class="card" href="/admin/#inbox"><b>Telegram channel</b><p>Telegram chats appear alongside WhatsApp ones.</p><span class="go">Open →</span></a>
   </div></section>
-  <section data-cat="Contacts &amp; pipeline"><h2><span class="ic">👥</span>Contacts &amp; pipeline</h2><div class="grid">
-    <article><b>Rich contact profiles</b><p>Name, company, email, notes, stage, assignee, tags and custom fields.</p></article>
-    <article><b>Search &amp; saved views</b><p>Filter by stage, tag, assignee, unread and date; save views per user.</p></article>
-    <article><b>Deals board</b><p>Drag-and-drop pipeline with deal values.</p></article>
-    <article><b>Bulk actions</b><p>Tag, stage, assign, close or opt-in many contacts at once.</p></article>
-    <article><b>CSV import &amp; export</b><p>Create or update contacts by phone, map custom fields from columns.</p></article>
-    <article><b>Merge duplicates</b><p>Combine contacts and route future messages to the kept one.</p></article>
-    <article><b>Follow-ups &amp; tasks</b><p>Due dates, a Tasks page and per-conversation to-dos.</p></article>
-    <article><b>Appointments</b><p>Book appointments with automatic reminders.</p></article>
+  <section id="contacts" data-cat="Contacts &amp; pipeline"><div class="sec-h"><span class="ic">👥</span><h2>Contacts &amp; pipeline</h2><span class="n"></span></div><div class="grid">
+    <a class="card" href="/admin/#contacts"><b>Rich contact profiles</b><p>Name, company, email, notes, stage, assignee, tags and custom fields.</p><span class="go">Open →</span></a>
+    <a class="card" href="/admin/#search"><b>Search &amp; saved views</b><p>Filter by stage, tag, assignee, unread and date; save views per user.</p><span class="go">Open →</span></a>
+    <a class="card" href="/admin/#pipeline"><b>Deals board</b><p>Drag-and-drop pipeline with deal values.</p><span class="go">Open →</span></a>
+    <a class="card" href="/admin/#contacts"><b>Bulk actions</b><p>Tag, stage, assign, close or opt-in many contacts at once.</p><span class="go">Open →</span></a>
+    <a class="card" href="/admin/#contacts"><b>CSV import &amp; export</b><p>Create or update contacts by phone, map custom fields from columns.</p><span class="go">Open →</span></a>
+    <a class="card" href="/admin/#contacts"><b>Merge duplicates</b><p>Combine contacts and route future messages to the kept one.</p><span class="go">Open →</span></a>
+    <a class="card" href="/admin/#tasks"><b>Follow-ups &amp; tasks</b><p>Due dates, a Tasks page and per-conversation to-dos.</p><span class="go">Open →</span></a>
+    <a class="card" href="/admin/#tasks"><b>Appointments</b><p>Book appointments with automatic reminders.</p><span class="go">Open →</span></a>
   </div></section>
-  <section data-cat="Automation &amp; AI"><h2><span class="ic">⚡</span>Automation &amp; AI</h2><div class="grid">
-    <article><b>Chatbot flows</b><p>Keyword-started menus with buttons that tag, set stage, assign or hand over.</p></article>
-    <article><b>Keyword auto-replies</b><p>Contains or exact match, with hit counts.</p></article>
-    <article><b>Away message</b><p>Business hours with an out-of-hours reply, at most once per 12 hours.</p></article>
-    <article><b>Auto-assignment</b><p>New chats go to the least busy agent, or by team keyword routing.</p></article>
-    <article><b>Drip sequences</b><p>Timed follow-up messages after a trigger.</p></article>
-    <article><b>Scheduled messages</b><p>Queue a message for later, cancel any time.</p></article>
-    <article><b>Event workflows</b><p>Branch, wait and call HTTP endpoints on events.</p></article>
-    <article><b>AI agent &amp; writing help</b><p>Knowledge-base answers with human handoff, summaries and lead extraction.</p></article>
-    <article><b>Voice &amp; image AI</b><p>Voice-note transcription and text from images (OCR).</p></article>
-    <article><b>Waiting-time alerts</b><p>Flag chats waiting too long without a reply.</p></article>
+  <section id="automation" data-cat="Automation &amp; AI"><div class="sec-h"><span class="ic">⚡</span><h2>Automation &amp; AI</h2><span class="n"></span></div><div class="grid">
+    <a class="card" href="/admin/#automation"><b>Chatbot flows</b><p>Keyword-started menus with buttons that tag, set stage, assign or hand over.</p><span class="go">Open →</span></a>
+    <a class="card" href="/admin/#automation"><b>Keyword auto-replies</b><p>Contains or exact match, with hit counts.</p><span class="go">Open →</span></a>
+    <a class="card" href="/admin/#automation"><b>Away message</b><p>Business hours with an out-of-hours reply, at most once per 12 hours.</p><span class="go">Open →</span></a>
+    <a class="card" href="/admin/#automation"><b>Auto-assignment</b><p>New chats go to the least busy agent, or by team keyword routing.</p><span class="go">Open →</span></a>
+    <a class="card" href="/admin/#automation"><b>Drip sequences</b><p>Timed follow-up messages after a trigger.</p><span class="go">Open →</span></a>
+    <a class="card" href="/admin/#automation"><b>Scheduled messages</b><p>Queue a message for later, cancel any time.</p><span class="go">Open →</span></a>
+    <a class="card" href="/admin/#automation"><b>Event workflows</b><p>Branch, wait and call HTTP endpoints on events.</p><span class="go">Open →</span></a>
+    <a class="card" href="/admin/#automation"><b>AI agent &amp; writing help</b><p>Knowledge-base answers with human handoff, summaries and lead extraction.</p><span class="go">Open →</span></a>
+    <a class="card" href="/admin/#automation"><b>Voice &amp; image AI</b><p>Voice-note transcription and text from images (OCR).</p><span class="go">Open →</span></a>
+    <a class="card" href="/admin/#automation"><b>Waiting-time alerts</b><p>Flag chats waiting too long without a reply.</p><span class="go">Open →</span></a>
   </div></section>
-  <section data-cat="Broadcasts &amp; growth"><h2><span class="ic">📣</span>Broadcasts &amp; growth</h2><div class="grid">
-    <article><b>Template broadcasts</b><p>Send to opted-in contacts by tag or stage, with a stop button and monthly cap.</p></article>
-    <article><b>A/B tests</b><p>Compare two broadcast versions with delivered, read and replied stats.</p></article>
-    <article><b>Lead forms</b><p>Hosted web forms that create contacts and tags.</p></article>
-    <article><b>Click-to-chat &amp; QR</b><p>wa.me link generator, QR codes and a website chat button.</p></article>
-    <article><b>Click-to-WhatsApp ads</b><p>Lead report for Meta ad conversations.</p></article>
-    <article><b>Consent log</b><p>Every opt-in and opt-out, with STOP/START keywords and CSV export.</p></article>
-    <article><b>Satisfaction surveys</b><p>Good / Okay / Bad ratings when a chat is closed.</p></article>
+  <section id="broadcasts" data-cat="Broadcasts &amp; growth"><div class="sec-h"><span class="ic">📣</span><h2>Broadcasts &amp; growth</h2><span class="n"></span></div><div class="grid">
+    <a class="card" href="/admin/#broadcasts"><b>Template broadcasts</b><p>Send to opted-in contacts by tag or stage, with a stop button and monthly cap.</p><span class="go">Open →</span></a>
+    <a class="card" href="/admin/#broadcasts"><b>A/B tests</b><p>Compare two broadcast versions with delivered, read and replied stats.</p><span class="go">Open →</span></a>
+    <a class="card" href="/admin/#tools"><b>Lead forms</b><p>Hosted web forms that create contacts and tags.</p><span class="go">Open →</span></a>
+    <a class="card" href="/admin/#tools"><b>Click-to-chat &amp; QR</b><p>wa.me link generator, QR codes and a website chat button.</p><span class="go">Open →</span></a>
+    <a class="card" href="/admin/#reports"><b>Click-to-WhatsApp ads</b><p>Lead report for Meta ad conversations.</p><span class="go">Open →</span></a>
+    <a class="card" href="/admin/#tools"><b>Consent log</b><p>Every opt-in and opt-out, with STOP/START keywords and CSV export.</p><span class="go">Open →</span></a>
+    <a class="card" href="/admin/#reports"><b>Satisfaction surveys</b><p>Good / Okay / Bad ratings when a chat is closed.</p><span class="go">Open →</span></a>
   </div></section>
-  <section data-cat="Commerce"><h2><span class="ic">🛒</span>Commerce</h2><div class="grid">
-    <article><b>Product catalog</b><p>Products you can share and sell in chat.</p></article>
-    <article><b>Orders in chat</b><p>Take orders, track status, send order summaries.</p></article>
-    <article><b>Payment links</b><p>Stripe, custom URL or demo checkout.</p></article>
-    <article><b>Store webhooks</b><p>Order events from online stores land in the CRM.</p></article>
+  <section id="commerce" data-cat="Commerce"><div class="sec-h"><span class="ic">🛒</span><h2>Commerce</h2><span class="n"></span></div><div class="grid">
+    <a class="card" href="/admin/#orders"><b>Product catalog</b><p>Products you can share and sell in chat.</p><span class="go">Open →</span></a>
+    <a class="card" href="/admin/#orders"><b>Orders in chat</b><p>Take orders, track status, send order summaries.</p><span class="go">Open →</span></a>
+    <a class="card" href="/admin/#orders"><b>Payment links</b><p>Stripe, custom URL or demo checkout.</p><span class="go">Open →</span></a>
+    <a class="card" href="/admin/#orders"><b>Store webhooks</b><p>Order events from online stores land in the CRM.</p><span class="go">Open →</span></a>
   </div></section>
-  <section data-cat="Integrations &amp; API"><h2><span class="ic">🔌</span>Integrations &amp; API</h2><div class="grid">
-    <article><b>REST API</b><p>API keys for contacts and messages, with OpenAPI docs.</p></article>
-    <article><b>Signed webhooks</b><p>Outgoing events with HMAC signature, retries and a delivery log.</p></article>
-    <article><b>Sheets &amp; HubSpot</b><p>Sync contacts to Google Sheets and HubSpot.</p></article>
-    <article><b>Template sync</b><p>Pull Meta templates and approval status; block rejected ones.</p></article>
-    <article><b>WhatsApp Flows</b><p>Form flows whose answers update the contact.</p></article>
-    <article><b>Multiple numbers</b><p>Several WhatsApp numbers, labelled and filterable.</p></article>
-    <article><b>Job post intake</b><p>Turn messages into reviewed job posts sent to your job site.</p></article>
+  <section id="integrations" data-cat="Integrations &amp; API"><div class="sec-h"><span class="ic">🔌</span><h2>Integrations &amp; API</h2><span class="n"></span></div><div class="grid">
+    <a class="card" href="/docs"><b>REST API</b><p>API keys for contacts and messages, with OpenAPI docs.</p><span class="go">Open →</span></a>
+    <a class="card" href="/admin/#settings"><b>Signed webhooks</b><p>Outgoing events with HMAC signature, retries and a delivery log.</p><span class="go">Open →</span></a>
+    <a class="card" href="/admin/#settings"><b>Sheets &amp; HubSpot</b><p>Sync contacts to Google Sheets and HubSpot.</p><span class="go">Open →</span></a>
+    <a class="card" href="/admin/#settings"><b>Template sync</b><p>Pull Meta templates and approval status; block rejected ones.</p><span class="go">Open →</span></a>
+    <a class="card" href="/admin/#settings"><b>WhatsApp Flows</b><p>Form flows whose answers update the contact.</p><span class="go">Open →</span></a>
+    <a class="card" href="/admin/#settings"><b>Multiple numbers</b><p>Several WhatsApp numbers, labelled and filterable.</p><span class="go">Open →</span></a>
+    <a class="card" href="/admin/#jobs"><b>Job post intake</b><p>Turn messages into reviewed job posts sent to your job site.</p><span class="go">Open →</span></a>
   </div></section>
-  <section data-cat="Reports &amp; analytics"><h2><span class="ic">📊</span>Reports &amp; analytics</h2><div class="grid">
-    <article><b>Dashboard</b><p>New contacts, open chats, first response time, pipeline and usage meters.</p></article>
-    <article><b>Reports</b><p>Message volume, busy-hours heatmap, tags, deal value and message types.</p></article>
-    <article><b>Agent leaderboard</b><p>Workload, ratings and response stats per agent.</p></article>
-    <article><b>Cost estimates</b><p>Per-message cost with an editable rate table and monthly caps.</p></article>
-    <article><b>Metrics</b><p>Prometheus metrics and a Grafana dashboard.</p></article>
+  <section id="reports" data-cat="Reports &amp; analytics"><div class="sec-h"><span class="ic">📊</span><h2>Reports &amp; analytics</h2><span class="n"></span></div><div class="grid">
+    <a class="card" href="/admin/#dashboard"><b>Dashboard</b><p>New contacts, open chats, first response time, pipeline and usage meters.</p><span class="go">Open →</span></a>
+    <a class="card" href="/admin/#reports"><b>Reports</b><p>Message volume, busy-hours heatmap, tags, deal value and message types.</p><span class="go">Open →</span></a>
+    <a class="card" href="/admin/#reports"><b>Agent leaderboard</b><p>Workload, ratings and response stats per agent.</p><span class="go">Open →</span></a>
+    <a class="card" href="/admin/#reports"><b>Cost estimates</b><p>Per-message cost with an editable rate table and monthly caps.</p><span class="go">Open →</span></a>
+    <a class="card" href="/admin/#dashboard"><b>Metrics</b><p>Prometheus metrics and a Grafana dashboard.</p><span class="go">Open →</span></a>
   </div></section>
-  <section data-cat="Team &amp; security"><h2><span class="ic">🔒</span>Team &amp; security</h2><div class="grid">
-    <article><b>Roles</b><p>Admin and agent roles; add, disable and reset users.</p></article>
-    <article><b>Audit log</b><p>Every admin change recorded, with CSV export.</p></article>
-    <article><b>Verified webhooks</b><p>Meta signature checks and exactly-once message storage.</p></article>
-    <article><b>GDPR tools</b><p>Export, erase and retention rules.</p></article>
-    <article><b>Installable app</b><p>PWA with push alerts, dark mode and desktop notifications.</p></article>
-    <article><b>Safe by default</b><p>Sending is simulated until you switch to live mode.</p></article>
+  <section id="team" data-cat="Team &amp; security"><div class="sec-h"><span class="ic">🔒</span><h2>Team &amp; security</h2><span class="n"></span></div><div class="grid">
+    <a class="card" href="/admin/#settings"><b>Roles</b><p>Admin and agent roles; add, disable and reset users.</p><span class="go">Open →</span></a>
+    <a class="card" href="/admin/#audit"><b>Audit log</b><p>Every admin change recorded, with CSV export.</p><span class="go">Open →</span></a>
+    <a class="card" href="/admin/#settings"><b>Verified webhooks</b><p>Meta signature checks and exactly-once message storage.</p><span class="go">Open →</span></a>
+    <a class="card" href="/admin/#settings"><b>GDPR tools</b><p>Export, erase and retention rules.</p><span class="go">Open →</span></a>
+    <a class="card" href="/admin/#home"><b>Installable app</b><p>PWA with push alerts, dark mode and desktop notifications.</p><span class="go">Open →</span></a>
+    <a class="card" href="/admin/#settings"><b>Safe by default</b><p>Sending is simulated until you switch to live mode.</p><span class="go">Open →</span></a>
   </div></section>
   <p id="empty" hidden>No features match your search.</p>
 </main>
-<footer>CRM Lite · self-hosted WhatsApp CRM</footer>
+<section class="end"><h2>Ready to answer every chat?</h2><p>Sign in to the admin panel and start with the inbox.</p><a class="btn" href="/admin/">Open the CRM</a></section>
+<footer><span>CRM Lite · self-hosted WhatsApp CRM</span><span><a href="#features">Features</a> · <a href="/docs">API docs</a> · <a href="/admin/">Sign in</a></span></footer>
 <script src="/home.js"></script>
 </body></html>

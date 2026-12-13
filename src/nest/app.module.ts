@@ -13,7 +13,7 @@ import { JobsService } from "./jobs.service.js";
   imports: [
     ScheduleModule.forRoot(),
     ThrottlerModule.forRoot([{ ttl: 60_000, limit: Number(process.env.RATE_LIMIT_PER_MIN || 1200) }]),
-    ServeStaticModule.forRoot({ rootPath: join(ROOT, "public"), exclude: ["/api/{*path}", "/webhook", "/docs/{*path}", "/realtime/{*path}"] }),
+    ServeStaticModule.forRoot({ rootPath: join(ROOT, "public"), exclude: ["/api/{*path}", "/webhook", "/docs/{*path}", "/realtime/{*path}", "/pay/{*path}"] }),
   ],
   controllers: [WebhookController, AuthController, AppApiController],
   providers: [{ provide: ENV, useFactory: createEnv }, RealtimeGateway, JobsService, { provide: APP_GUARD, useClass: ThrottlerGuard }],

@@ -39,11 +39,11 @@ function showLogin() {
     (await send("login", { email: f.get("email"), password: f.get("password") })).ok ? start() : ($(".err").textContent = "Sign-in failed");
   };
 }
-async function loadMe() { me = (await api("me")).body; }
+async function loadMe() { const keep = me && { quick: me.quick, templates: me.templates, sequences: me.sequences }; me = { ...keep, ...(await api("me")).body }; }
 let page = "home";
 const PAGES = [["home", "🏠", "Home"], ["inbox", "💬", "Inbox"], ["contacts", "👥", "Contacts"], ["pipeline", "🧭", "Pipeline"], ["dashboard", "📊", "Dashboard"], ["reports", "📈", "Reports"],
   ["jobs", "📥", "Job waiting list", true], ["broadcasts", "📣", "Broadcasts", true], ["automation", "🤖", "Automation", true], ["tasks", "✅", "Tasks"], ["orders", "🛒", "Orders"], ["search", "🔎", "Search"], ["tools", "🧰", "Tools"], ["audit", "📜", "Audit log", true], ["settings", "⚙️", "Settings", true]];
-function go(name) { page = name; renderNav(); ({ jobs, home, inbox, contacts, pipeline, dashboard, reports, broadcasts, automation, tasks, orders, search, tools, audit, settings })[name](); }
+function go(name) { page = name; renderNav(); (({ jobs, home, inbox, contacts, pipeline, dashboard, reports, broadcasts, automation, tasks, orders, search, tools, audit, settings })[name] || window[name])(); }
 function renderNav() {
   $("#nav").replaceChildren(...PAGES.filter((p) => !p[3] || me.role === "admin").map(([id, ico, label]) =>
     el("button", { class: page === id ? "on" : "", onclick: () => go(id) }, el("span", { class: "ico" }, ico), el("span", { class: "lbl" }, label), id === "inbox" && lastUnread > 0 ? el("span", { class: "count" }, lastUnread) : id === "jobs" && pendingJobs > 0 ? el("span", { class: "count" }, pendingJobs) : null)));
@@ -145,7 +145,7 @@ async function openContact(id) {
     el("p", { class: "muted" }, "First contact ", when(c.created_at)),
     el("details", {}, el("summary", {}, "Activity"), d.activity.map((a) => el("p", { class: "muted" }, `${when(a.created_at)} · ${a.user_email} · ${a.action} ${a.detail ?? ""}`)))));
   loadList();
-  sideTasks(id); sideOrders(id);
+  sideTasks(id); sideOrders(id); window.sideExtras?.(id);
   const sch = (await api(`scheduled?contact_id=${id}`)).body.filter((x) => x.status !== "sent");
   if (sch.length && $("#sched")) $("#sched").replaceChildren(el("label", {}, "Scheduled"), sch.map((x) => el("p", { class: "muted" }, `${when(x.send_at)} · ${x.status}${x.error ? " (" + x.error + ")" : ""} · ${(x.body || "template").slice(0, 40)} `,
     x.status === "pending" && el("button", { onclick: async () => { await send(`scheduled/${x.id}/cancel`); openContact(id); } }, "Cancel"))));
@@ -404,16 +404,19 @@ async function broadcasts() {
   await loadMe(); me.templates = (await api("templates")).body;
   const list = (await api("broadcasts")).body;
   const f = el("form", { class: "row", style: "flex-wrap:wrap", onsubmit: async (e) => { e.preventDefault(); const d = Object.fromEntries(new FormData(e.target));
-      d.params = (d.params || "").split("|").map((x) => x.trim()).filter(Boolean); const r = await send("broadcasts", d); r.ok ? (toast(`Draft saved. ${r.body.audience} opted-in contacts match.`), broadcasts()) : alertErr(r); } },
+      d.params = (d.params || "").split("|").map((x) => x.trim()).filter(Boolean); d.params_b = (d.params_b || "").split("|").map((x) => x.trim()).filter(Boolean); const r = await send("broadcasts", d); r.ok ? (toast(`Draft saved. ${r.body.audience} opted-in contacts match.`), broadcasts()) : alertErr(r); } },
     el("input", { name: "name", placeholder: "Broadcast name", required: true, style: "width:200px" }),
-    el("select", { name: "template_id", required: true, style: "width:220px", onchange: (e) => { const t = me.templates.find((x) => x.id == e.target.value); $("#bprev").replaceChildren(phonePreview(t?.body)); } }, opt("", "Template…"), me.templates.map((t) => opt(t.id, `${t.name} (${t.category})`))),
+    el("select", { name: "template_id", required: true, style: "width:220px", onchange: (e) => { const t = me.templates.find((x) => x.id == e.target.value); $("#bprev").replaceChildren(phonePreview(t?.body)); } }, opt("", "Template…"), me.templates.map((t) => opt(t.id, `${t.name} (${t.category}${t.status && t.status !== "LOCAL" ? ", " + t.status.toLowerCase() : ""})`))),
     el("input", { name: "params", placeholder: "Params separated by |", style: "width:200px" }),
+    el("select", { name: "template_b_id", style: "width:220px", title: "Optional A/B test" }, opt("", "A/B test: no variant B"), me.templates.map((t) => opt(t.id, `B: ${t.name}`))),
+    el("input", { name: "params_b", placeholder: "Variant B params |", style: "width:160px" }), el("input", { name: "split_b", type: "number", min: 10, max: 90, value: 50, title: "% that get variant B", style: "width:70px" }),
     el("select", { name: "stage", style: "width:140px" }, opt("", "Any stage"), me.stages.map((s) => opt(s, s))),
     el("select", { name: "tag_id", style: "width:140px" }, opt("", "Any tag"), me.tags.map((t) => opt(t.id, t.name))), el("button", { class: "primary" }, "Save draft"));
   app.replaceChildren(el("h1", {}, "Broadcasts"), el("div", { class: "card" }, el("div", { id: "bprev", style: "float:right;margin-left:16px" }, phonePreview("")), el("h3", {}, "New broadcast"), el("p", { class: "muted" }, "Goes only to contacts who agreed to receive broadcasts, haven't replied STOP and aren't blocked. Templates are billed by WhatsApp; the monthly broadcast cap applies."), f),
     el("div", { style: "clear:both" }), el("div", { class: "card" }, el("table", {}, el("tr", {}, ["Name", "Template", "Status", "Sent", "Delivered", "Read", "Replied", "Failed", "Total", ""].map((h) => el("th", {}, h))),
       list.map((b) => el("tr", {}, el("td", {}, b.name), el("td", {}, b.template), el("td", {}, b.status), el("td", {}, b.sent), el("td", {}, b.delivered), el("td", {}, b.read_count), el("td", {}, b.replied, b.sent ? el("span", { class: "muted" }, ` (${Math.round(100 * b.replied / b.sent)}%)`) : ""), el("td", {}, b.failed), el("td", {}, b.total),
         el("td", {}, b.status === "draft" && el("button", { class: "primary", onclick: async () => { const a = (await api(`broadcasts/${b.id}/audience`)).body.count; if (confirm(`Send "${b.name}" to ${a} contacts?`)) { await send(`broadcasts/${b.id}/start`); setTimeout(broadcasts, 1500); } } }, "Send"),
+          b.template_b_id && el("button", { onclick: () => abResults(b) }, "A/B"),
           ["draft", "sending"].includes(b.status) && el("button", { onclick: async () => { await send(`broadcasts/${b.id}/stop`); broadcasts(); } }, "Stop")))))));
 }
 

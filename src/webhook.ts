@@ -1,3 +1,4 @@
+import { handleFormReply, handleOtherChange, notifyPush } from "./round7.js";
 import { captureJob } from "./jobs.js";
 import { Env, list } from "./env.js";
 import { verifyMetaSignature } from "./crypto.js";
@@ -49,6 +50,7 @@ export async function persist(env: Env, payload: any, ctx?: ExecutionContext): P
     for (const change of entry?.changes ?? []) {
       const v = change?.value;
       const pnid = String(v?.metadata?.phone_number_id ?? "");
+      if (change?.field === "message_template_status_update" || (change?.field === "calls" && phones.has(pnid))) { await handleOtherChange(env, change); continue; }
       if (change?.field !== "messages" || !phones.has(pnid)) continue;
       for (const st of Array.isArray(v?.statuses) ? v.statuses.slice(0, 100) : []) await saveStatus(env.DB, pnid, st);
       if (!Array.isArray(v?.messages)) continue;
@@ -76,6 +78,8 @@ async function saveStatus(db: D1Database, pnid: string, st: any) {
   const err = status === "failed" ? String(st.errors?.[0]?.title ?? st.errors?.[0]?.message ?? "failed").slice(0, 300) : null;
   await db.prepare(`UPDATE messages SET status = ?3, error = COALESCE(?4, error) WHERE phone_number_id = ?1 AND wa_message_id = ?2 AND direction = 'out'
     AND (CASE status WHEN 'sent' THEN 1 WHEN 'delivered' THEN 2 WHEN 'read' THEN 3 WHEN 'failed' THEN 4 ELSE 0 END) < ?5`).bind(pnid, st.id, status, err, RANK[status]).run();
+  // Meta reports the billed category on status updates; keep it for the cost report.
+  if (typeof st.pricing?.category === "string") await db.prepare("UPDATE messages SET category = ? WHERE phone_number_id = ? AND wa_message_id = ? AND direction = 'out'").bind(st.pricing.category.slice(0, 20), pnid, st.id).run();
 }
 
 async function saveMessage(env: Env, pnid: string, waUser: string, m: any, c: any, ctx?: ExecutionContext) {
@@ -118,6 +122,8 @@ async function saveMessage(env: Env, pnid: string, waUser: string, m: any, c: an
   if (!alias && res[1].meta.changes && !(await db.prepare("SELECT 1 FROM messages WHERE contact_id = ? AND direction = 'in' LIMIT 1 OFFSET 1").bind(contactId).first()))
     await emit(env, ctx, "contact.created", { contact_id: contactId });
   if (await recordCsat(env, contactId, m)) return;
+  ctx?.waitUntil(notifyPush(env, contactId, body).catch((e) => console.error("push", e.message)));
+  if (await handleFormReply(env, contactId, m)) return;
   await autoAssign(env, contactId);
   await emit(env, ctx, "message.received", { contact_id: contactId, wa_message_id: m.id, type: m.type, body });
   const msgRow = await db.prepare("SELECT id FROM messages WHERE phone_number_id = ? AND wa_message_id = ?").bind(pnid, m.id).first<{ id: number }>();

@@ -352,5 +352,69 @@ try {
   assert.equal(j2.title, "Driver"); assert.equal(j2.location, "Sharjah"); assert.equal(j2.apply_phone, "0501234567");
   assert.equal((await api(`jobs/${j2.id}/reject`, "POST", { note: "duplicate" })).body.status, "rejected");
   assert.equal((await api("jobs?status=all")).body.counts.rejected, 1);
+
+  { // ---- Round 7 ----
+  await hook(evt("PN1", [text("wamid.r7a", "Hi, can I book?", { from_user_id: "AE.R7" })], [{ user_id: "AE.R7", profile: { name: "Rana" } }]));
+  const r7 = (await api("contacts?q=Rana")).body.items?.[0] ?? (await api("contacts?q=Rana")).body[0];
+  assert.ok(r7, "round7 contact");
+  // consent log (team + keyword)
+  await api(`contacts/${r7.id}`, "PATCH", { opted_in: true });
+  await hook(evt("PN1", [text("wamid.r7b", "STOP", { from_user_id: "AE.R7" })], [{ user_id: "AE.R7" }]));
+  const cl = (await api(`consent?contact_id=${r7.id}`)).body;
+  assert.ok(cl.some((x) => x.action === "opt_in" && x.source === "team"), "opt-in logged as team");
+  assert.ok(cl.some((x) => x.action === "opt_out" && x.source === "keyword"), "STOP logged as keyword");
+  await hook(evt("PN1", [text("wamid.r7c", "START", { from_user_id: "AE.R7" })], [{ user_id: "AE.R7" }]));
+  assert.ok((await api(`consent?contact_id=${r7.id}`)).body.some((x) => x.action === "opt_out_removed" && x.source === "keyword"), "START logged");
+  // push key
+  assert.ok((await api("push")).body.key.length > 40, "VAPID key generated");
+  // appointments
+  const when1 = new Date(Date.now() + 3600e3).toISOString();
+  const ap = await api("appointments", "POST", { contact_id: r7.id, title: "Consultation", starts_at: when1, minutes: 30, notify: true });
+  assert.equal(ap.status, 201); assert.equal(ap.body.sent.status, "simulated", "booking confirmation simulated");
+  assert.equal((await api("appointments", "POST", { contact_id: r7.id, title: "Clash", starts_at: when1 })).status, 409, "overlap refused");
+  await api("scheduled/run", "POST"); await new Promise((r) => setTimeout(r, 500));
+  assert.equal((await api("appointments")).body[0].reminded, 1, "reminder sent within 3h");
+  // payment links (demo provider)
+  const pl = await api("payments", "POST", { contact_id: r7.id, amount: 150, currency: "aed", description: "Deposit", send: true });
+  assert.equal(pl.body.provider, "demo"); assert.equal(pl.body.sent.status, "simulated");
+  const tok = pl.body.url.split("/pay/")[1];
+  assert.ok((await (await fetch(BASE + "/pay/" + tok)).text()).includes("AED 150.00"), "pay page");
+  await fetch(BASE + `/pay/${tok}/simulate`, { method: "POST", redirect: "manual" });
+  assert.equal((await api(`payments?contact_id=${r7.id}`)).body[0].status, "paid", "demo payment marks paid");
+  // templates: sync needs Meta creds; webhook status update works
+  assert.equal((await api("templates/sync", "POST")).status, 400);
+  await api("templates", "POST", { name: "promo_a", body: "Sale {{1}}", category: "marketing" });
+  await api("templates", "POST", { name: "promo_b", body: "Offer {{1}}", category: "marketing" });
+  await hook({ object: "whatsapp_business_account", entry: [{ id: "WABA", changes: [{ field: "message_template_status_update", value: { event: "REJECTED", message_template_name: "promo_b", message_template_language: "en", reason: "PROMOTIONAL" } }] }] });
+  const tpls = (await api("templates")).body, ta = tpls.find((t) => t.name === "promo_a"), tb = tpls.find((t) => t.name === "promo_b");
+  assert.equal(tb.status, "REJECTED", "template status webhook");
+  assert.match((await api(`contacts/${r7.id}/messages`, "POST", { template_id: tb.id, params: ["x"] })).body.error ?? "", /rejected/, "rejected template blocked");
+  const ts = await api(`contacts/${r7.id}/messages`, "POST", { template_id: ta.id, params: ["x"] });
+  // costs
+  const cost = (await api("costs")).body;
+  assert.ok(cost.by_category.some((r) => r.category === "marketing" && r.cost > 0), "marketing template has a cost: " + JSON.stringify(ts.body));
+  assert.ok(cost.by_category.some((r) => r.category === "service" && r.cost === 0), "service messages free");
+  assert.equal((await api("costs/rates", "PUT", { default: { marketing: 1, utility: 0, authentication: 0, service: 0 } })).status, 200);
+  // forms
+  const fm = await api("forms", "POST", { name: "Lead form", body: "Tell us about you", fields: [{ name: "email", label: "Email", type: "email", required: true }, { name: "budget", label: "Budget" }] });
+  assert.equal(fm.status, 201);
+  assert.equal((await api(`forms/${fm.body.id}/flow-json`)).body.screens[0].layout.children[0].children.length, 3, "flow json");
+  assert.equal((await api(`forms/${fm.body.id}/send`, "POST", { contact_id: r7.id })).body.status, "simulated");
+  await hook(evt("PN1", [{ id: "wamid.r7f", from_user_id: "AE.R7", timestamp: String(Math.floor(Date.now() / 1000)), type: "interactive", interactive: { type: "nfm_reply", nfm_reply: { name: "flow", response_json: JSON.stringify({ flow_token: `form:${fm.body.id}`, email: "rana@example.com", budget: "5000" }) } } }], [{ user_id: "AE.R7" }]));
+  const fr = (await api(`forms/${fm.body.id}/responses`)).body;
+  assert.equal(JSON.parse(fr[0].data_json).budget, "5000", "flow response saved");
+  const rc = (await api(`contacts/${r7.id}`)).body;
+  assert.equal((rc.contact ?? rc).email, "rana@example.com", "form answer updates contact");
+  // leaderboard
+  assert.ok((await api("leaderboard")).body.find((u) => u.email === "admin@test.local").replies >= 1, "leaderboard");
+  // broadcast A/B
+  const abc = await api("broadcasts", "POST", { name: "AB test", template_id: ta.id, template_b_id: ta.id, split_b: 30 });
+  assert.ok(abc.body.ok, "A/B broadcast draft");
+  assert.deepEqual((await api(`broadcasts/${abc.body.id}/ab`)).body, []);
+  // calls (stub)
+  assert.equal((await api("calls", "POST", { contact_id: r7.id })).status, 501, "calling off by default");
+  await hook({ object: "whatsapp_business_account", entry: [{ id: "WABA", changes: [{ field: "calls", value: { metadata: { phone_number_id: "PN1" }, calls: [{ id: "call1", from: "AE.R7", event: "connect", direction: "USER_INITIATED" }] } }] }] });
+  assert.equal((await api("calls")).body[0].direction, "in", "inbound call logged");
+  }
   console.log("e2e: all checks passed");
 } finally { stop(); }

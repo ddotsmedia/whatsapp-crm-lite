@@ -1,3 +1,4 @@
+import { remindAppointments } from "./round7.js";
 import { Env, json, list } from "./env.js";
 import { User } from "./auth.js";
 import { sendToContact } from "./send.js";
@@ -31,7 +32,7 @@ let lastRun = 0;
 export function runDue(env: Env, ctx: ExecutionContext, force = false) {
   if (!force && Date.now() - lastRun < 20000) return;
   lastRun = Date.now();
-  ctx.waitUntil(Promise.all([sendScheduled(env, ctx), deliverDue(env), processBroadcasts(env, ctx)]).catch((e) => console.error("background", e.message)));
+  ctx.waitUntil(Promise.all([sendScheduled(env, ctx), deliverDue(env), processBroadcasts(env, ctx), remindAppointments(env, ctx)]).catch((e) => console.error("background", e.message)));
 }
 
 export const numbers = (env: Env) => {
@@ -75,7 +76,7 @@ export async function autoApi(req: Request, env: Env, user: User, path: string[]
       const r = await db.prepare("UPDATE scheduled_messages SET status = 'cancelled' WHERE id = ? AND status = 'pending' RETURNING 1").bind(id).first();
       return r ? json({ ok: true }) : json({ error: "Already sent or cancelled" }, 409);
     }
-    if (M === "POST" && sub === undefined && idStr === "run") { await sendScheduled(env, ctx); return json({ ok: true }); }
+    if (M === "POST" && sub === undefined && idStr === "run") { await sendScheduled(env, ctx); await remindAppointments(env, ctx); return json({ ok: true }); }
   }
 
   if (res === "views") {

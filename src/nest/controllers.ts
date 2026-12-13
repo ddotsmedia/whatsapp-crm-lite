@@ -11,6 +11,7 @@ import { runDue } from "../auto.js";
 import { payPublic } from "../round7.js";
 import { json } from "../env.js";
 import { bus } from "./events.js";
+import { enqueueEnrich } from "../advanced/enrich.js";
 
 /** CSRF: session cookie is SameSite=Strict and mutations must be JSON or carry X-Requested-With (both force a CORS preflight). */
 const csrfOk = (r: Request) => ["GET", "DELETE", "HEAD"].includes(r.method) || (r.headers.get("content-type") ?? "").startsWith("application/json") || r.headers.get("x-requested-with") === "crm";
@@ -22,7 +23,7 @@ export class WebhookController {
   @Throttle({ default: { limit: 600, ttl: 60_000 } })
   async webhook(@Req() req: ExReq, @Res() res: ExRes) {
     const r = await handleWebhook(await toWebRequest(req), this.env, ctx);
-    if (req.method === "POST" && r.status === 200) bus.emit("inbox", { type: "message" });
+    if (req.method === "POST" && r.status === 200) { bus.emit("inbox", { type: "message" }); enqueueEnrich(); }
     await sendWebResponse(res, r);
   }
   /** Payment link page (demo checkout in test mode) and Stripe webhook. */

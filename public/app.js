@@ -106,6 +106,8 @@ async function openContact(id) {
   const msgs = el("div", { class: "msgs" }, items.map((m) => m.note ? el("div", { class: "bubble note" }, el("b", {}, "Internal note · " + m.user_email.split("@")[0]), el("div", {}, m.body), el("small", {}, when(m.sent_at))) : el("div", { class: "bubble " + m.direction },
     m.has_media ? (/^image\//.test(m.media_mime) ? el("img", { class: "att", src: `/api/messages/${m.id}/media`, alt: "image" }) : el("a", { href: `/api/messages/${m.id}/media`, target: "_blank", rel: "noopener" }, "📎 " + (m.media_filename || m.media_mime))) : null,
     !m.has_media && m.media_filename ? el("div", {}, "📎 " + m.media_filename) : null,
+    m.transcript ? el("div", { class: "muted" }, "🎙 " + m.transcript) : null,
+    m.ocr_text ? el("div", { class: "muted" }, "🔎 " + m.ocr_text) : null,
     m.body ? el("div", {}, m.body) : !m.has_media && !m.media_filename ? el("em", { class: "muted" }, `[${m.type}]`) : null,
     el("button", { class: "star" + (m.starred ? " on" : ""), title: m.starred ? "Unstar" : "Star", onclick: async () => { await send(`messages/${m.id}/star`, { starred: !m.starred }); openContact(id); } }, m.starred ? "★" : "☆"),
     el("small", {}, new Date(m.sent_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }), m.sent_by ? " · " + m.sent_by.split("@")[0] : "", m.status === "simulated" ? " · simulated" : "", m.error ? " · " + m.error : "", m.direction === "out" ? tick(m.status) : null))));
@@ -135,6 +137,9 @@ async function openContact(id) {
     d.csat.length ? el("p", { class: "muted" }, "Survey: " + d.csat.map((x) => ["", "😞 Bad", "😐 Okay", "😊 Good"][x.rating]).join(", ")) : null,
     el("p", { class: "row" }, el("button", { class: c.closed ? "" : "primary", onclick: () => save({ closed: !c.closed }) }, c.closed ? "Reopen" : "Mark done"),
       me.role === "admin" && el("button", { class: c.blocked ? "" : "danger", onclick: () => save({ blocked: !c.blocked }) }, c.blocked ? "Unblock" : "Block")),
+    el("details", {}, el("summary", {}, "AI assistant"), el("p", { class: "muted" }, "Optional: needs AI_ENABLED=1 and AI_API_KEY on the server."),
+      el("div", { class: "row" }, ...["summary", "extract"].map((k) => el("button", { onclick: async () => { const o = $("#aiout"); o.textContent = "…"; const r = await send(`advanced/contacts/${id}/${k}`); o.textContent = r.ok ? (r.body.summary ?? JSON.stringify(r.body.lead, null, 2)) : (r.body.hint || r.body.detail || r.body.error); } }, k === "summary" ? "Summarize" : "Extract lead details"))),
+      el("pre", { id: "aiout", style: "white-space:pre-wrap" })),
     el("label", {}, "Follow-up date", el("input", { type: "date", value: c.follow_up_at ?? "", onchange: (e) => save({ follow_up_at: e.target.value }) })),
     el("label", { class: "row" }, el("input", { type: "checkbox", checked: !!c.opted_in, style: "width:auto", onchange: (e) => save({ opted_in: e.target.checked }) }), "Agreed to receive broadcasts"),
     c.opted_out ? el("p", { class: "err" }, "Replied STOP: no messages can be sent.") : null,

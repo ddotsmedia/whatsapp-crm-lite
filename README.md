@@ -73,5 +73,16 @@ Create a Meta developer app with the WhatsApp product, set `META_APP_SECRET`, `W
 
 `npm test` covers the crypto unit tests. `npm run e2e` starts the app locally and checks signatures, allowlist, duplicate and concurrent delivery, contacts without a phone number, unread tracking, filters, tags, roles and blocking.
 
+## Advanced options (all off by default)
+Each is switched on in `.env` (see `.env.example`); nothing calls a paid service unless its key **and** flag are set.
+- **Media archive** (`MEDIA_ARCHIVE=1`): inbound attachments are copied to local disk (`data/media`) or any S3-compatible bucket (`S3_BUCKET`, works with AWS, MinIO, R2, B2). The inbox then serves the archived copy.
+- **AI assistant** (`AI_ENABLED=1` + `AI_API_KEY`): "Summarize" and "Extract lead details" in the contact panel. Any OpenAI-compatible API (`AI_BASE_URL`, `AI_MODEL`).
+- **Voice-note transcription** (`TRANSCRIBE_ENABLED=1`): Whisper-style `/audio/transcriptions`; transcript shows under the voice note.
+- **Image OCR** (`OCR_ENABLED=1`): text in inbound images via a vision model; shown under the image.
+- **Real-time inbox**: already built in (Socket.IO at `/realtime`); enriched messages push an update too.
+- **Metrics** (`METRICS_ENABLED=1`, optional `METRICS_TOKEN`): Prometheus text at `/metrics`.
+- **Job queue**: media processing runs in an in-process queue with retries; set `REDIS_URL` to use Redis instead.
+- **Docker add-ons**: `docker compose -f docker-compose.yml -f docker-compose.extras.yml --profile monitoring up -d` adds Prometheus + Grafana (dashboard included); profiles `redis` and `minio` too. `deploy/nginx.example.conf` is an Nginx alternative to Caddy.
+
 ## Round 7 features
 Consent log (every opt-in/out, keyword vs team, CSV export) · installable PWA with push alerts (🔔 in the sidebar) · appointments with reminders · payment links (Stripe, custom URL, or demo checkout) · Meta template sync + approval status (rejected/paused templates are blocked) · per-message cost estimates (editable rate table) · WhatsApp Flows forms (Flow JSON generator, responses update the contact) · agent leaderboard · broadcast A/B tests · call log (calling is a stub behind `CALLING_ENABLED`). Subscribe the Meta webhook to `message_template_status_update` and `calls` too. Migration `0009_round7.sql` runs on start.

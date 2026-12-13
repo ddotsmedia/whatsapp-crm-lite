@@ -8,14 +8,15 @@ import { ENV, ROOT, createEnv } from "./env.provider.js";
 import { AppApiController, AuthController, WebhookController } from "./controllers.js";
 import { RealtimeGateway } from "./realtime.gateway.js";
 import { JobsService } from "./jobs.service.js";
+import { AdvancedController } from "./advanced.controller.js";
 
 @Module({
   imports: [
     ScheduleModule.forRoot(),
     ThrottlerModule.forRoot([{ ttl: 60_000, limit: Number(process.env.RATE_LIMIT_PER_MIN || 1200) }]),
-    ServeStaticModule.forRoot({ rootPath: join(ROOT, "public"), exclude: ["/api/{*path}", "/webhook", "/docs/{*path}", "/realtime/{*path}", "/pay/{*path}"] }),
+    ServeStaticModule.forRoot({ rootPath: join(ROOT, "public"), exclude: ["/api/{*path}", "/webhook", "/docs/{*path}", "/realtime/{*path}", "/pay/{*path}", "/metrics"] }),
   ],
-  controllers: [WebhookController, AuthController, AppApiController],
+  controllers: [WebhookController, AuthController, AdvancedController, AppApiController],
   providers: [{ provide: ENV, useFactory: createEnv }, RealtimeGateway, JobsService, { provide: APP_GUARD, useClass: ThrottlerGuard }],
 })
 export class AppModule {}

@@ -5,7 +5,7 @@ import { ENV, ctx } from "./env.provider.js";
 import { toWebRequest, sendWebResponse } from "./bridge.js";
 import { handleWebhook } from "../webhook.js";
 import { currentUser, login, logout } from "../auth.js";
-import { enabledProviders, oauth, signup, signupEnabled } from "../signup.js";
+import { allProviders, oauth, signup, signupEnabled } from "../signup.js";
 import { adminApi } from "../admin.js";
 import { publicApi } from "../connectors.js";
 import { runDue } from "../auto.js";
@@ -95,7 +95,7 @@ export class AuthController {
   async signup(@Req() req: ExReq, @Res() res: ExRes) { const r = await toWebRequest(req); await sendWebResponse(res, csrfOk(r) ? await signup(r, this.env) : json({ error: "json_required" }, 415)); }
   /** Public: which sign-up / social sign-in options the login page should show. */
   @Get("auth-options")
-  authOptions() { return { signup: signupEnabled(this.env), providers: enabledProviders(this.env) }; }
+  authOptions() { return { signup: signupEnabled(this.env), providers: allProviders(this.env) }; }
   @Post("logout")
   async logout(@Req() req: ExReq, @Res() res: ExRes) { await sendWebResponse(res, await logout(await toWebRequest(req), this.env)); }
 }

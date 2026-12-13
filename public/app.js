@@ -42,12 +42,14 @@ function showLogin() {
     form.password2.required = m === "signup";
     form.password.autocomplete = m === "signup" ? "new-password" : "current-password";
     form.password.minLength = m === "signup" ? 12 : 0;
+    $("#to-signin").classList.toggle("on", m !== "signup"); $("#to-signup").classList.toggle("on", m === "signup");
+    $("#to-signin").setAttribute("aria-selected", m !== "signup"); $("#to-signup").setAttribute("aria-selected", m === "signup");
     $("#login-btn").textContent = m === "signup" ? "Create account" : "Sign in";
     sub.textContent = m === "signup" ? "Create your account. An admin approves new accounts before you can sign in." : "Sign in to your WhatsApp inbox";
-    $("#social").querySelectorAll("a").forEach((a) => (a.lastChild.textContent = (m === "signup" ? "Sign up with " : "Continue with ") + a.dataset.label));
+    $("#social").querySelectorAll(".social-btn").forEach((a) => (a.lastChild.textContent = (m === "signup" ? "Sign up with " : "Continue with ") + a.dataset.label));
   };
-  $("#to-signup").onclick = (e) => { e.preventDefault(); setMode("signup"); };
-  $("#to-signin").onclick = (e) => { e.preventDefault(); setMode("signin"); };
+  $("#to-signup").onclick = () => setMode("signup");
+  $("#to-signin").onclick = () => setMode("signin");
   const q = new URLSearchParams(location.search);
   const msgs = { pending: "Thanks! Your account is waiting for an admin to approve it.", state: "Sign-in expired. Please try again.", cancelled: "Sign-in was cancelled.",
     provider: "That sign-in provider returned an error. Please try again.", no_email: "The provider didn't share an email address.", email_in_use: "That email already has an account. Sign in with your password.",
@@ -56,10 +58,12 @@ function showLogin() {
   if (flash) { err.textContent = flash; err.classList.toggle("ok", q.get("signup") === "pending"); history.replaceState(null, "", location.pathname); }
   fetch("/api/auth-options").then((r) => r.json()).then((o) => {
     $("#su-switch").hidden = !o.signup;
-    if (o.providers?.length) {
-      $("#social").hidden = false;
-      $("#social").append(...o.providers.map((p) => el("a", { class: "btn social-btn " + p.id, href: "/auth/" + p.id, "data-label": p.label }, el("span", { class: "sico" }, ({ google: "G", facebook: "f", apple: "", microsoft: "⊞" })[p.id] || "•"), " Continue with " + p.label)));
-    }
+    const ico = { google: "G", facebook: "f", apple: "", microsoft: "⊞" };
+    $("#social").append(...(o.providers || []).map((p) => {
+      const kids = [el("span", { class: "sico" }, ico[p.id] || "•"), (mode === "signup" ? " Sign up with " : " Continue with ") + p.label];
+      return p.enabled ? el("a", { class: "btn social-btn " + p.id, href: "/auth/" + p.id, "data-label": p.label }, ...kids)
+        : el("button", { type: "button", class: "btn social-btn off " + p.id, disabled: true, title: p.label + " sign-in is not set up yet", "aria-label": p.label + " sign-in (not set up)", "data-label": p.label }, ...kids);
+    }));
   }).catch(() => {});
   form.onsubmit = async (e) => {
     e.preventDefault();

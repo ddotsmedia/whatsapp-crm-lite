@@ -59,6 +59,7 @@ async function clientSecret(n: string, e: Env): Promise<string> {
 }
 
 export const signupEnabled = (e: Env) => s(e, "SIGNUP_ENABLED") !== "0";
+export const allProviders = (e: Env) => Object.entries(PROVIDERS).map(([id, p]) => ({ id, label: p.label, enabled: p.ready(e) }));
 export const enabledProviders = (e: Env) => Object.entries(PROVIDERS).filter(([, p]) => p.ready(e)).map(([id, p]) => ({ id, label: p.label }));
 
 /** POST /api/signup — always answers the same way for new and existing emails (no account enumeration). */

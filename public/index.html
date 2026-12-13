@@ -7,13 +7,12 @@
   <main id="app"></main>
 </div>
 <div id="toasts"></div>
-<template id="login-tpl"><div class="login-bg"><form id="login" class="card narrow"><div class="brand big"><span class="logo">◉</span> CRM Lite</div><p class="muted">Sign in to your WhatsApp inbox</p>
+<template id="login-tpl"><div class="login-bg"><form id="login" class="card narrow"><div class="brand big"><span class="logo">◉</span> CRM Lite</div><div class="auth-tabs" id="su-switch" role="tablist"><button type="button" role="tab" id="to-signin" class="on">Sign in</button><button type="button" role="tab" id="to-signup">Sign up</button></div><p class="muted">Sign in to your WhatsApp inbox</p>
 <label>Email<input name="email" type="email" required autocomplete="username"></label>
 <label>Password<input name="password" type="password" required autocomplete="current-password"></label>
 <label class="su-only" hidden>Confirm password<input name="password2" type="password" autocomplete="new-password" minlength="12"></label>
 <button class="primary wide" id="login-btn">Sign in</button><p class="err"></p>
-<div id="social" class="social" hidden><div class="or"><span>or</span></div></div>
-<p class="switch" id="su-switch" hidden><span class="si-only">New here? <a href="#" id="to-signup">Create account</a></span><span class="su-only" hidden>Already have an account? <a href="#" id="to-signin">Sign in</a></span></p>
+<div id="social" class="social"><div class="or"><span>or</span></div></div>
 </form></div></template>
 <script src="/realtime/socket.io.js"></script>
 <script src="/public-config.js"></script><script src="/app.js"></script>

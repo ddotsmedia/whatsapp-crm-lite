@@ -43,12 +43,12 @@ async function retention() {
 
 async function leads() {
   const [forms, tags, tl, f] = await Promise.all([api("lead-forms"), me.tags, tplList(), api("sleek-features")]).then((r) => [r[0].body, r[1], r[2], r[3].body]);
-  const o = location.origin;
+  const o = window.CRM_PUBLIC_URL || location.origin;
   app.replaceChildren(el("h1", {}, "Lead capture"),
     el("h2", {}, "Web forms"), el("p", { class: "muted" }, "Hosted forms create (or update) a contact by phone, add a tag and can send a welcome template. Share the link or embed it in an iframe."),
     sform("lead-forms", [el("input", { name: "title", placeholder: "Title", required: true }), el("input", { name: "intro", placeholder: "Intro text", style: "flex:1" }),
       el("select", { name: "tag_id" }, opt("", "Tag…"), (tags || []).map((t) => opt(t.id, t.name))), tplSel(tl), el("input", { name: "thank_you", placeholder: "Thank-you text" })], leads),
-    stbl(["Form", "Link / embed", "Leads", ""], forms.map((x) => el("tr", {}, el("td", {}, x.title), el("td", {}, el("a", { href: `/f/${x.slug}`, target: "_blank" }, `${o}/f/${x.slug}`), el("br"),
+    stbl(["Form", "Link / embed", "Leads", ""], forms.map((x) => el("tr", {}, el("td", {}, x.title), el("td", {}, el("a", { href: `${o}/f/${x.slug}`, target: "_blank" }, `${o}/f/${x.slug}`), el("br"),
       el("code", {}, `<iframe src="${o}/f/${x.slug}" width="100%" height="460" style="border:0"></iframe>`)), el("td", {}, x.submissions),
       el("td", {}, el("button", { class: "danger", onclick: async () => { await api(`lead-forms/${x.id}`, { method: "DELETE" }); leads(); } }, "Delete"))))),
     el("h2", {}, "Website live chat"),

@@ -14,7 +14,8 @@ import { AdvancedController } from "./advanced.controller.js";
   imports: [
     ScheduleModule.forRoot(),
     ThrottlerModule.forRoot([{ ttl: 60_000, limit: Number(process.env.RATE_LIMIT_PER_MIN || 1200) }]),
-    ServeStaticModule.forRoot({ rootPath: join(ROOT, "public"), exclude: ["/api/{*path}", "/webhook", "/docs/{*path}", "/realtime/{*path}", "/pay/{*path}", "/telegram/{*path}", "/metrics"] }),
+    // Admin panel (index.html) lives at /admin; "/" is the public features page (see main.ts). No catch-all SPA fallback.
+    ServeStaticModule.forRoot({ rootPath: join(ROOT, "public"), renderPath: "/admin{/*path}", serveStaticOptions: { index: false }, exclude: ["/api/{*path}", "/webhook", "/docs/{*path}", "/realtime/{*path}", "/pay/{*path}", "/telegram/{*path}", "/metrics"] }),
   ],
   controllers: [WebhookController, AuthController, AdvancedController, AppApiController],
   providers: [{ provide: ENV, useFactory: createEnv }, RealtimeGateway, JobsService, { provide: APP_GUARD, useClass: ThrottlerGuard }],

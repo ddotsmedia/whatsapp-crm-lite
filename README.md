@@ -46,6 +46,18 @@ Built on **NestJS** (Node 22+) with a local SQLite database file. It runs entire
 
 **Sending is simulated by default** (`SEND_MODE = "simulate"`). Replies are recorded but never sent to Meta, so nothing is delivered or billed. Set `SEND_MODE = "live"` with a `WHATSAPP_ACCESS_TOKEN` only when you are ready.
 
+## Public links and admin panel
+
+| What | URL |
+|---|---|
+| Features page (public) | `https://crm.example.com/` |
+| Lead form (public) | `https://crm.example.com/f/<slug>` |
+| Live chat / chat button (public) | `/chat/*`, `/livechat.js`, `/widget.js` |
+| Webhooks and REST API (public, signed / API key) | `/webhook`, `/meta/webhook`, `/api/v1/*` |
+| Admin panel (login required) | `https://admin.example.com/admin` or `https://crm.example.com/admin` |
+
+Set `ADMIN_HOST=admin.example.com` to serve the admin panel and its API only on that hostname (the public host returns 404 for them), and `PUBLIC_URL=https://crm.example.com` so links shown in the admin panel use the public domain. Without `ADMIN_HOST`, one domain serves both: public pages at `/`, admin at `/admin`. See `deploy/nginx.example.conf`.
+
 ## Run locally
 
 ```sh
@@ -53,7 +65,7 @@ npm install
 cp .env.example .env
 npm run build
 npm run create-admin -- you@example.com a-long-password admin   # also creates/migrates data/crm.sqlite
-npm start                                                       # http://localhost:8787  (API docs: /docs)
+npm start                                                       # public: http://localhost:8787/  admin: http://localhost:8787/admin  (API docs: /docs)
 node scripts/send-test-message.mjs "Hello, I need a quote" AE.1 # fake incoming WhatsApp message
 ```
 

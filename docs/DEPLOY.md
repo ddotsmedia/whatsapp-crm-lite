@@ -38,6 +38,8 @@ Don't run Caddy. Use `docker-compose.vps.yml`: the app listens only on `127.0.0.
 
 Add the nginx site from `deploy/nginx-ddotscar.conf`, using the same port. Then run `nginx -t && systemctl reload nginx` and `certbot --nginx -d ddotscar.com -d www.ddotscar.com`. The container is capped at 512 MB RAM and 1 CPU. On the VPS, the script removes only dangling images and doesn't touch other projects' images or build cache.
 
+On a VPS where Docker is installed as a snap (`snap list docker`), Docker cannot bind-mount folders under `/opt` and fails with "read-only file system". That is why `docker-compose.vps.yml` keeps backups in the named volume `crm-backups` rather than in `./backups`. To copy a backup out, run `docker cp whatsapp-crm:/app/backups/<file> .`.
+
 ## 3. Connect WhatsApp (Meta)
 
 In your Meta developer app, open WhatsApp, then Configuration:

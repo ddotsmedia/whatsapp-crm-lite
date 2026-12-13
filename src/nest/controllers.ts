@@ -13,6 +13,7 @@ import { payPublic } from "../round7.js";
 import { agentReply, teamRoute, telegramWebhook } from "../respond.js";
 import { autoAssign } from "../engage.js";
 import { leadForm, webchat } from "../sleek.js";
+import { bookingPage } from "../kommo.js";
 import { mcp as mcpHandler, socialWebhook, storeWebhook } from "../wati.js";
 import { json } from "../env.js";
 import { bus } from "./events.js";
@@ -80,6 +81,10 @@ export class WebhookController {
   @All("f/:slug")
   @Throttle({ default: { limit: 30, ttl: 60_000 } })
   async form(@Req() req: ExReq, @Res() res: ExRes) { await sendWebResponse(res, await leadForm(await toWebRequest(req), this.env, String(req.params.slug), ctx)); }
+  /** Public booking page (GET shows free slots, POST books). */
+  @All("book/:slug")
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
+  async book(@Req() req: ExReq, @Res() res: ExRes) { await sendWebResponse(res, await bookingPage(await toWebRequest(req), this.env, String(req.params.slug), ctx)); }
   @Get("health")
   health() { this.env.DB.prepare("SELECT 1").first(); return { ok: true, time: new Date().toISOString() }; }
 }

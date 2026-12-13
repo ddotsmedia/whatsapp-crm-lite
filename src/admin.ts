@@ -29,7 +29,7 @@ export async function adminApi(req: Request, env: Env, user: User, path: string[
   const stages = list(env.STAGES || "new,qualified,customer,lost");
 
   if (res === "me" && M === "GET") {
-    const users = await db.prepare("SELECT id, email, role, disabled FROM admin_users ORDER BY email").all();
+    const users = await db.prepare("SELECT id, email, role, disabled, pending FROM admin_users ORDER BY pending DESC, email").all();
     const tags = await db.prepare("SELECT id, name, color FROM tags ORDER BY name").all();
     return json({ ...user, stages, users: users.results, tags: tags.results, numbers: numbers(env), custom_fields: await customFields(env), sla_minutes: await slaMinutes(env) });
   }
@@ -175,7 +175,7 @@ export async function adminApi(req: Request, env: Env, user: User, path: string[
     if (id && M === "PATCH") {
       if (id === user.id && (b.disabled || b.role === "reviewer")) return json({ error: "You can't disable or demote yourself" }, 400);
       if (typeof b.password === "string" && b.password.length < 12) return json({ error: "Password must be 12+ characters" }, 400);
-      const stmts = [db.prepare("UPDATE admin_users SET role = COALESCE(?2, role), disabled = COALESCE(?3, disabled) WHERE id = ?1")
+      const stmts = [db.prepare("UPDATE admin_users SET role = COALESCE(?2, role), disabled = COALESCE(?3, disabled), pending = CASE WHEN ?3 = 0 THEN 0 ELSE pending END WHERE id = ?1")
         .bind(id, "role" in b ? role : null, "disabled" in b ? (b.disabled ? 1 : 0) : null)];
       if (b.password) stmts.push(db.prepare("UPDATE admin_users SET password_hash = ? WHERE id = ?").bind(await hashPassword(b.password), id));
       if (b.disabled || b.password) stmts.push(db.prepare("DELETE FROM admin_sessions WHERE user_id = ?").bind(id));

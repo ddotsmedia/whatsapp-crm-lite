@@ -23,7 +23,7 @@ async function bootstrap() {
   // Public: / (features page), /f/:slug (lead forms), /chat/* (live chat), /widget.js, /livechat.js, webhooks, /api/v1 (API keys).
   const adminHost = (process.env.ADMIN_HOST || "").toLowerCase();
   const isAdminHost = (req: any) => !adminHost || String(req.hostname || "").toLowerCase() === adminHost;
-  const adminOnly = /^\/(admin(\/|$)|index\.html$|docs(\/|$)|realtime\/|api\/(?!v1\/))/;
+  const adminOnly = /^\/(admin(\/|$)|index\.html$|docs(\/|$)|realtime\/|auth\/|api\/(?!v1\/))/;
   app.use((req: any, res: any, next: any) => (adminHost && !isAdminHost(req) && adminOnly.test(req.path) ? res.status(404).end() : next()));
   app.use(/^\/$/, (req: any, res: any, next: any) => {
     if (req.method !== "GET" && req.method !== "HEAD") return next();

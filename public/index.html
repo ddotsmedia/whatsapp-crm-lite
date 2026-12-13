@@ -10,7 +10,11 @@
 <template id="login-tpl"><div class="login-bg"><form id="login" class="card narrow"><div class="brand big"><span class="logo">◉</span> CRM Lite</div><p class="muted">Sign in to your WhatsApp inbox</p>
 <label>Email<input name="email" type="email" required autocomplete="username"></label>
 <label>Password<input name="password" type="password" required autocomplete="current-password"></label>
-<button class="primary wide">Sign in</button><p class="err"></p></form></div></template>
+<label class="su-only" hidden>Confirm password<input name="password2" type="password" autocomplete="new-password" minlength="12"></label>
+<button class="primary wide" id="login-btn">Sign in</button><p class="err"></p>
+<div id="social" class="social" hidden><div class="or"><span>or</span></div></div>
+<p class="switch" id="su-switch" hidden><span class="si-only">New here? <a href="#" id="to-signup">Create account</a></span><span class="su-only" hidden>Already have an account? <a href="#" id="to-signin">Sign in</a></span></p>
+</form></div></template>
 <script src="/realtime/socket.io.js"></script>
 <script src="/public-config.js"></script><script src="/app.js"></script>
 <script src="/round7.js"></script>

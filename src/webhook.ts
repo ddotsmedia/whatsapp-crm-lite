@@ -1,3 +1,4 @@
+import { agentReply, recordReferral, teamRoute } from "./respond.js";
 import { handleFormReply, handleOtherChange, notifyPush } from "./round7.js";
 import { captureJob } from "./jobs.js";
 import { Env, list } from "./env.js";
@@ -119,15 +120,16 @@ async function saveMessage(env: Env, pnid: string, waUser: string, m: any, c: an
   const inserted = res[stmts.length - 2].meta.changes > 0;
   const contactId = (res[stmts.length - 1].results[0] as any)?.id;
   if (!inserted || !contactId) return; // duplicate delivery
+  if (m.referral) await recordReferral(env, contactId, m);
   if (!alias && res[1].meta.changes && !(await db.prepare("SELECT 1 FROM messages WHERE contact_id = ? AND direction = 'in' LIMIT 1 OFFSET 1").bind(contactId).first()))
     await emit(env, ctx, "contact.created", { contact_id: contactId });
   if (await recordCsat(env, contactId, m)) return;
   ctx?.waitUntil(notifyPush(env, contactId, body).catch((e) => console.error("push", e.message)));
   if (await handleFormReply(env, contactId, m)) return;
-  await autoAssign(env, contactId);
+  if (!(await teamRoute(env, contactId, body))) await autoAssign(env, contactId);
   await emit(env, ctx, "message.received", { contact_id: contactId, wa_message_id: m.id, type: m.type, body });
   const msgRow = await db.prepare("SELECT id FROM messages WHERE phone_number_id = ? AND wa_message_id = ?").bind(pnid, m.id).first<{ id: number }>();
   if (await captureJob(env, ctx, pnid, contactId, msgRow?.id ?? null, body, String(m.type ?? "unknown"))) return;
   if (optOut !== null || (await handleFlow(env, contactId, m, body, ctx))) return;
-  if (!(await keywordReply(env, contactId, body, ctx))) await maybeAutoReply(env, contactId, ctx);
+  if (!(await keywordReply(env, contactId, body, ctx)) && !(await agentReply(env, contactId, body, ctx))) await maybeAutoReply(env, contactId, ctx);
 }

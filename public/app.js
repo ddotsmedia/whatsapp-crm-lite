@@ -34,7 +34,7 @@ function showLogin() {
   me = null; $("#sidebar").hidden = true;
   app.replaceChildren($("#login-tpl").content.cloneNode(true));
   const form = $("#login"), err = $(".err"), sub = $("#login p.muted");
-  let mode = "signin";
+  let mode = location.hash === "#signup" ? "signup" : "signin";
   const setMode = (m) => {
     mode = m; err.textContent = "";
     form.querySelectorAll(".su-only").forEach((x) => (x.hidden = m !== "signup"));
@@ -50,6 +50,7 @@ function showLogin() {
   };
   $("#to-signup").onclick = () => setMode("signup");
   $("#to-signin").onclick = () => setMode("signin");
+  if (mode === "signup") setMode("signup");
   const q = new URLSearchParams(location.search);
   const msgs = { pending: "Thanks! Your account is waiting for an admin to approve it.", state: "Sign-in expired. Please try again.", cancelled: "Sign-in was cancelled.",
     provider: "That sign-in provider returned an error. Please try again.", no_email: "The provider didn't share an email address.", email_in_use: "That email already has an account. Sign in with your password.",

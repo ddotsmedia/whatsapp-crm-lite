@@ -11,6 +11,7 @@ import { runDue } from "../auto.js";
 import { payPublic } from "../round7.js";
 import { agentReply, teamRoute, telegramWebhook } from "../respond.js";
 import { autoAssign } from "../engage.js";
+import { mcp as mcpHandler, socialWebhook, storeWebhook } from "../wati.js";
 import { json } from "../env.js";
 import { bus } from "./events.js";
 import { enqueueEnrich } from "../advanced/enrich.js";
@@ -42,6 +43,26 @@ export class WebhookController {
     if (!(await teamRoute(this.env, t.contactId, t.body ?? null))) await autoAssign(this.env, t.contactId);
     await agentReply(this.env, t.contactId, t.body ?? null, ctx).catch((e) => console.error("agent", e.message));
   }
+  /** Instagram + Messenger webhook (META_SOCIAL_ENABLED=1). */
+  @All("meta/webhook")
+  @Throttle({ default: { limit: 600, ttl: 60_000 } })
+  async social(@Req() req: ExReq, @Res() res: ExRes) {
+    const t = await socialWebhook(await toWebRequest(req), this.env, ctx);
+    await sendWebResponse(res, t.res);
+    for (const c of t.contacts) {
+      bus.emit("inbox", { type: "message" });
+      if (!(await teamRoute(this.env, c.id, c.body))) await autoAssign(this.env, c.id);
+      await agentReply(this.env, c.id, c.body, ctx).catch((e) => console.error("agent", e.message));
+    }
+  }
+  /** Shopify / WooCommerce order + cart webhooks (STORE_ENABLED=1). */
+  @Post("store/webhook/:platform")
+  @Throttle({ default: { limit: 600, ttl: 60_000 } })
+  async store(@Req() req: ExReq, @Res() res: ExRes) { await sendWebResponse(res, await storeWebhook(await toWebRequest(req), this.env, String(req.params.platform), ctx)); }
+  /** MCP server for AI tools (MCP_ENABLED=1, API key). */
+  @Post("mcp")
+  @Throttle({ default: { limit: 120, ttl: 60_000 } })
+  async mcp(@Req() req: ExReq, @Res() res: ExRes) { await sendWebResponse(res, await mcpHandler(await toWebRequest(req), this.env, ctx)); }
   @Get("health")
   health() { this.env.DB.prepare("SELECT 1").first(); return { ok: true, time: new Date().toISOString() }; }
 }

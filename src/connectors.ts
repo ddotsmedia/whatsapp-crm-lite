@@ -1,4 +1,5 @@
 import { onEvent } from "./respond.js";
+import { notifyApi } from "./wati.js";
 import { Env, json, list } from "./env.js";
 import { User } from "./auth.js";
 import { randomToken, sha256 } from "./crypto.js";
@@ -170,6 +171,7 @@ export async function publicApi(req: Request, env: Env, path: string[], ctx: Exe
   if (!key) return json({ error: "unauthorized" }, 401);
   const db = env.DB, M = req.method, [res, idStr, sub] = path, id = Number(idStr);
   const b = M === "POST" ? (((await req.json().catch(() => ({}))) ?? {}) as Record<string, any>) : {};
+  if (res === "notify" && M === "POST") return notifyApi(env, b, key.name, ctx);
   if (res !== "contacts") return json({ error: "not_found" }, 404);
   if (!idStr && M === "GET") {
     const q = new URL(req.url).searchParams;

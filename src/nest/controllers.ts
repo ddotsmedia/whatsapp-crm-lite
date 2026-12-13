@@ -11,6 +11,7 @@ import { runDue } from "../auto.js";
 import { payPublic } from "../round7.js";
 import { agentReply, teamRoute, telegramWebhook } from "../respond.js";
 import { autoAssign } from "../engage.js";
+import { leadForm, webchat } from "../sleek.js";
 import { mcp as mcpHandler, socialWebhook, storeWebhook } from "../wati.js";
 import { json } from "../env.js";
 import { bus } from "./events.js";
@@ -63,6 +64,21 @@ export class WebhookController {
   @Post("mcp")
   @Throttle({ default: { limit: 120, ttl: 60_000 } })
   async mcp(@Req() req: ExReq, @Res() res: ExRes) { await sendWebResponse(res, await mcpHandler(await toWebRequest(req), this.env, ctx)); }
+  /** Website live chat for public/livechat.js (WEBCHAT_ENABLED=1). */
+  @All("chat/:action")
+  @Throttle({ default: { limit: 120, ttl: 60_000 } })
+  async chat(@Req() req: ExReq, @Res() res: ExRes) {
+    const t = await webchat(await toWebRequest(req), this.env, String(req.params.action), ctx);
+    await sendWebResponse(res, t.res);
+    if (!t.contactId) return;
+    bus.emit("inbox", { type: "message" });
+    if (!(await teamRoute(this.env, t.contactId, t.body ?? null))) await autoAssign(this.env, t.contactId);
+    await agentReply(this.env, t.contactId, t.body ?? null, ctx).catch((e) => console.error("agent", e.message));
+  }
+  /** Hosted web lead form (GET shows, POST saves). */
+  @All("f/:slug")
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
+  async form(@Req() req: ExReq, @Res() res: ExRes) { await sendWebResponse(res, await leadForm(await toWebRequest(req), this.env, String(req.params.slug), ctx)); }
   @Get("health")
   health() { this.env.DB.prepare("SELECT 1").first(); return { ok: true, time: new Date().toISOString() }; }
 }

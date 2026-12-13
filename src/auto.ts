@@ -1,5 +1,6 @@
 import { purgeOld, resumeWorkflows } from "./respond.js";
 import { recoverCarts } from "./wati.js";
+import { runDateRules } from "./sleek.js";
 import { remindAppointments } from "./round7.js";
 import { Env, json, list } from "./env.js";
 import { User } from "./auth.js";
@@ -34,7 +35,7 @@ let lastRun = 0;
 export function runDue(env: Env, ctx: ExecutionContext, force = false) {
   if (!force && Date.now() - lastRun < 20000) return;
   lastRun = Date.now();
-  ctx.waitUntil(Promise.all([sendScheduled(env, ctx), deliverDue(env), processBroadcasts(env, ctx), remindAppointments(env, ctx), resumeWorkflows(env, ctx), recoverCarts(env, ctx), purgeOld(env)]).catch((e) => console.error("background", e.message)));
+  ctx.waitUntil(Promise.all([sendScheduled(env, ctx), deliverDue(env), processBroadcasts(env, ctx), remindAppointments(env, ctx), resumeWorkflows(env, ctx), recoverCarts(env, ctx), runDateRules(env, ctx), purgeOld(env)]).catch((e) => console.error("background", e.message)));
 }
 
 export const numbers = (env: Env) => {

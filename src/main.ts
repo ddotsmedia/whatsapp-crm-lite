@@ -15,6 +15,8 @@ import { recordHttp, render } from "./advanced/metrics.js";
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule, { bodyParser: false, logger: ["error", "warn", "log"] });
   app.use(helmet({ contentSecurityPolicy: { directives: { "script-src": ["'self'"], "img-src": ["'self'", "data:"], "connect-src": ["'self'", "ws:", "wss:"] } } }));
+  // Embeddable scripts are loaded by other websites, so they must not be same-origin only.
+  app.use(["/widget.js", "/livechat.js"], (_req: any, res: any, next: any) => { res.setHeader("Cross-Origin-Resource-Policy", "cross-origin"); next(); });
 
   // Behind a reverse proxy (Caddy/nginx), use the real client IP for rate limits. Example: TRUST_PROXY=1
   if (process.env.TRUST_PROXY) app.set("trust proxy", /^\d+$/.test(process.env.TRUST_PROXY) ? Number(process.env.TRUST_PROXY) : process.env.TRUST_PROXY);

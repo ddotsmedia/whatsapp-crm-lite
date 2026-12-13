@@ -395,7 +395,7 @@ function tools() {
     el("label", {}, "Pre-filled message", el("input", { name: "text", placeholder: "Hello, I'd like to know more" })), el("label", {}, "Button label", el("input", { name: "label", value: "Chat with us" })));
   const render = () => { const d = Object.fromEntries(new FormData(f)); const ph = d.phone.replace(/\D/g, ""); if (!ph) return out.replaceChildren();
     const link = `https://wa.me/${ph}${d.text ? "?text=" + encodeURIComponent(d.text) : ""}`;
-    const snippet = `<script src="${location.origin}/widget.js" data-phone="${ph}" data-text="${d.text.replace(/"/g, "&quot;")}" data-label="${d.label.replace(/"/g, "&quot;")}" async><\/script>`.replace("<\\/", "</");
+    const snippet = `<script src="${window.CRM_PUBLIC_URL || location.origin}/widget.js" data-phone="${ph}" data-text="${d.text.replace(/"/g, "&quot;")}" data-label="${d.label.replace(/"/g, "&quot;")}" async><\/script>`.replace("<\\/", "</");
     out.replaceChildren(el("label", {}, "Click-to-chat link (use in ads, emails, social bios, or turn into a QR code)"), el("input", { readonly: true, value: link, onclick: (e) => e.target.select() }),
       el("label", {}, "QR code (print it on flyers, packaging or your shop counter)"), el("div", { class: "row" }, el("img", { src: "/api/qr?text=" + encodeURIComponent(link), alt: "QR code", width: 160, height: 160, style: "background:#fff;padding:6px;border-radius:8px" }),
         el("a", { href: "/api/qr?text=" + encodeURIComponent(link), download: "whatsapp-qr.svg" }, "Download SVG")),

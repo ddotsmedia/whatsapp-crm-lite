@@ -26,7 +26,7 @@ Create the first admin once:
 ssh root@YOUR_VPS_IP "cd /opt/whatsapp-crm && docker compose exec app node dist/cli.js create-admin you@yourdomain.com 'a-long-password-12+' admin"
 ```
 
-Open `https://crm.yourdomain.com`. The first visit can take a few seconds while the certificate is issued.
+Open `https://crm.yourdomain.com/admin` for the admin panel; `https://crm.yourdomain.com/` is the public features page. To put the admin panel on its own subdomain, set `ADMIN_HOST` and `PUBLIC_URL` in `.env` and use `deploy/nginx.example.conf` (two server blocks). The first visit can take a few seconds while the certificate is issued.
 
 ## 2b. Shared VPS (other sites already use ports 80/443)
 

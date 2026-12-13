@@ -107,7 +107,7 @@ async function integrations() {
       el("p", { class: "muted" }, "When on, contacts sync automatically on create/update. When off, the buttons only log a dry run so you can check the data."), el("div", { class: "row" }, push("sheets"), push("hubspot")),
       tbl(["When", "Target", "Contact", "Status", "Detail"], log.slice(0, 50).map((l) => el("tr", {}, el("td", {}, when(l.created_at)), el("td", {}, l.target), el("td", {}, l.contact_id), el("td", {}, l.status), el("td", {}, el("code", {}, (l.detail || "").slice(0, 120))))))),
     el("div", { class: "card" }, el("h3", {}, "Telegram"), flagNote(FEAT.telegram, "Telegram inbound (TELEGRAM_ENABLED + TELEGRAM_WEBHOOK_SECRET)"), flagNote(FEAT.telegram_live, "Real Telegram sends (also needs SEND_MODE=live + TELEGRAM_BOT_TOKEN)"),
-      el("p", { class: "muted" }, "Webhook URL: ", el("code", {}, location.origin + "/telegram/webhook"), ". Telegram chats appear in the inbox like WhatsApp ones (text only).")),
+      el("p", { class: "muted" }, "Webhook URL: ", el("code", {}, (window.CRM_PUBLIC_URL || location.origin) + "/telegram/webhook"), ". Telegram chats appear in the inbox like WhatsApp ones (text only).")),
     el("div", { class: "card" }, el("h3", {}, "Data retention (GDPR)"), el("form", { class: "row", onsubmit: async (e) => { e.preventDefault(); const r = await send("retention", { days: e.target.days.value }, "PUT"); r.ok ? toast(`Saved. Cleared ${r.body.cleared} old messages.`) : alertErr(r); } },
       el("span", {}, "Clear message text and media older than"), el("input", { name: "days", type: "number", min: 0, value: ret.days, style: "width:80px" }), el("span", {}, "days (0 = keep)"), el("button", { class: "primary" }, "Save"))));
 }

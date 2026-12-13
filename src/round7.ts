@@ -43,7 +43,7 @@ export async function notifyPush(env: Env, contactId: number, text: string | nul
   const subs = (await env.DB.prepare("SELECT endpoint, sub_json FROM push_subs WHERE ?1 IS NULL OR user_id = ?1").bind(c.assigned_to ?? null).all<any>()).results;
   if (!subs.length) return;
   const k = await vapid(env);
-  const payload = JSON.stringify({ title: c.name || (c.phone ? "+" + c.phone : "New message"), body: (text ?? "📎 Attachment").slice(0, 140), url: `/#inbox` });
+  const payload = JSON.stringify({ title: c.name || (c.phone ? "+" + c.phone : "New message"), body: (text ?? "📎 Attachment").slice(0, 140), url: `/admin/#inbox` });
   await Promise.all(subs.map((s) => webpush.sendNotification(JSON.parse(s.sub_json), payload, { vapidDetails: { subject: String(env.VAPID_SUBJECT ?? "mailto:admin@localhost"), ...k }, TTL: 3600 })
     .catch(async (e: any): Promise<unknown> => (e?.statusCode === 404 || e?.statusCode === 410) && env.DB.prepare("DELETE FROM push_subs WHERE endpoint = ?").bind(s.endpoint).run())));
 }
@@ -175,7 +175,7 @@ export async function round7Api(req: Request, env: Env, user: User, path: string
     }
     if (M === "POST" && idStr === "test") {
       const subs = (await db.prepare("SELECT sub_json FROM push_subs WHERE user_id = ?").bind(user.id).all<any>()).results, k = await vapid(env);
-      const out = await Promise.allSettled(subs.map((s) => webpush.sendNotification(JSON.parse(s.sub_json), JSON.stringify({ title: "CRM Lite", body: "Push alerts work 🎉", url: "/#home" }), { vapidDetails: { subject: String(env.VAPID_SUBJECT ?? "mailto:admin@localhost"), ...k } })));
+      const out = await Promise.allSettled(subs.map((s) => webpush.sendNotification(JSON.parse(s.sub_json), JSON.stringify({ title: "CRM Lite", body: "Push alerts work 🎉", url: "/admin/#home" }), { vapidDetails: { subject: String(env.VAPID_SUBJECT ?? "mailto:admin@localhost"), ...k } })));
       return json({ sent: out.filter((o) => o.status === "fulfilled").length, devices: subs.length });
     }
   }

@@ -16,11 +16,12 @@ import { respondApi } from "./respond.js";
 import { watiApi } from "./wati.js";
 import { sleekApi } from "./sleek.js";
 import { whapiApi } from "./whapi.js";
+import { kommoApi } from "./kommo.js";
 
 const CONTACT_FIELDS = ["name", "email", "company", "notes", "stage", "assigned_to", "blocked", "closed", "follow_up_at", "opted_in", "deal_value"] as const;
 
 export async function adminApi(req: Request, env: Env, user: User, path: string[], ctx: ExecutionContext): Promise<Response> {
-  const handled = (await sleekApi(req, env, user, path, ctx)) ?? (await whapiApi(req, env, user, path)) ?? (await watiApi(req, env, user, path, ctx)) ?? (await respondApi(req, env, user, path, ctx)) ?? (await round7Api(req, env, user, path, ctx)) ?? (await jobsApi(req, env, user, path, ctx)) ?? (await workApi(req, env, user, path, ctx)) ?? (await reportsApi(req, env, user, path)) ?? (await growthApi(req, env, user, path)) ?? (await autoApi(req, env, user, path, ctx)) ?? (await integrationsApi(req, env, user, path, ctx)) ?? (await extraApi(req, env, user, path, ctx));
+  const handled = (await kommoApi(req, env, user, path, ctx)) ?? (await sleekApi(req, env, user, path, ctx)) ?? (await whapiApi(req, env, user, path)) ?? (await watiApi(req, env, user, path, ctx)) ?? (await respondApi(req, env, user, path, ctx)) ?? (await round7Api(req, env, user, path, ctx)) ?? (await jobsApi(req, env, user, path, ctx)) ?? (await workApi(req, env, user, path, ctx)) ?? (await reportsApi(req, env, user, path)) ?? (await growthApi(req, env, user, path)) ?? (await autoApi(req, env, user, path, ctx)) ?? (await integrationsApi(req, env, user, path, ctx)) ?? (await extraApi(req, env, user, path, ctx));
   if (handled) return handled;
   const db = env.DB, M = req.method, isAdmin = user.role === "admin";
   const [res, idStr, sub, subId] = path;

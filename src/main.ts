@@ -20,7 +20,7 @@ async function bootstrap() {
   app.use(["/widget.js", "/livechat.js"], (_req: any, res: any, next: any) => { res.setHeader("Cross-Origin-Resource-Policy", "cross-origin"); next(); });
 
   // Public vs admin URLs. Admin panel: /admin (optionally only on ADMIN_HOST, e.g. admin.example.com).
-  // Public: / (features page), /f/:slug (lead forms), /chat/* (live chat), /widget.js, /livechat.js, webhooks, /api/v1 (API keys).
+  // Public: / (features page), /f/:slug (lead forms), /book/:slug (booking pages), /chat/* (live chat), /widget.js, /livechat.js, webhooks, /api/v1 (API keys).
   const adminHost = (process.env.ADMIN_HOST || "").toLowerCase();
   const isAdminHost = (req: any) => !adminHost || String(req.hostname || "").toLowerCase() === adminHost;
   const adminOnly = /^\/(admin(\/|$)|index\.html$|docs(\/|$)|realtime\/|auth\/|api\/(?!v1\/))/;

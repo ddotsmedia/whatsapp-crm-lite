@@ -6,7 +6,7 @@ import { randomToken, sha256 } from "./crypto.js";
 import { sendToContact } from "./send.js";
 import { customFields } from "./engage.js";
 
-export const EVENTS = ["message.received", "message.sent", "contact.created", "contact.updated", "job.received", "job.approved", "job.rejected"];
+export const EVENTS = ["message.received", "message.sent", "contact.created", "contact.updated", "job.received", "job.approved", "job.rejected", "deal.created", "deal.stage", "deal.won", "deal.lost", "deal.automation", "booking.created"];
 const enc = new TextEncoder();
 
 /** Queues an event for every active connector subscribed to it, then tries delivery in the background. */

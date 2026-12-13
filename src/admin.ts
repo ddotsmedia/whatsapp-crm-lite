@@ -1,3 +1,4 @@
+import { storage } from "./advanced/storage.js";
 import { Env, json, list } from "./env.js";
 import { User } from "./auth.js";
 import { hashPassword } from "./crypto.js";
@@ -67,7 +68,7 @@ export async function adminApi(req: Request, env: Env, user: User, path: string[
     if (!c) return json({ error: "not_found" }, 404);
 
     if (!sub && M === "GET") {
-      const msgs = await db.prepare(`SELECT id, direction, type, body, media_id IS NOT NULL AS has_media, media_mime, media_filename, status, error, sent_at,
+      const msgs = await db.prepare(`SELECT id, direction, type, body, media_id IS NOT NULL AS has_media, transcript, ocr_text, media_mime, media_filename, status, error, sent_at,
           (SELECT email FROM admin_users u WHERE u.id = sent_by) AS sent_by
         FROM (SELECT * FROM messages WHERE contact_id = ? ORDER BY id DESC LIMIT 200) ORDER BY id`).bind(id).all<any>();
       const tags = await db.prepare("SELECT tag_id FROM contact_tags WHERE contact_id = ?").bind(id).all<any>();
@@ -186,8 +187,10 @@ const log = (db: D1Database, contactId: number, user: User, action: string, deta
 
 /** Streams an attachment from Meta's media API to a signed-in user. Nothing is stored or made public. */
 async function media(env: Env, messageId: number): Promise<Response> {
-  const m = await env.DB.prepare("SELECT media_id FROM messages WHERE id = ?").bind(messageId).first<{ media_id: string }>();
+  const m = await env.DB.prepare("SELECT media_id, media_key, media_mime FROM messages WHERE id = ?").bind(messageId).first<{ media_id: string; media_key: string | null; media_mime: string | null }>();
   if (!m?.media_id) return json({ error: "no_media" }, 404);
+  const stored = m.media_key ? await storage().get(m.media_key) : null; // archived copy (MEDIA_ARCHIVE=1)
+  if (stored) return mediaResponse(new Uint8Array(stored), m.media_mime ?? "");
   if (!env.WHATSAPP_ACCESS_TOKEN) return json({ error: "WHATSAPP_ACCESS_TOKEN not configured" }, 501);
   const auth = { authorization: `Bearer ${env.WHATSAPP_ACCESS_TOKEN}` };
   const meta = (await (await fetch(`https://graph.facebook.com/${env.GRAPH_API_VERSION}/${encodeURIComponent(m.media_id)}`, { headers: auth })).json()) as any;
@@ -195,10 +198,14 @@ async function media(env: Env, messageId: number): Promise<Response> {
   if (Number(meta.file_size ?? 0) > 20_000_000) return json({ error: "too_large" }, 413);
   const f = await fetch(meta.url, { headers: auth });
   if (!f.ok) return json({ error: "media_download_failed" }, 502);
-  const safe = /^(image\/(jpeg|png|webp)|application\/pdf)$/.test(meta.mime_type);
-  return new Response(f.body, {
+  return mediaResponse(f.body, meta.mime_type);
+}
+
+function mediaResponse(body: BodyInit | null, mime: string): Response {
+  const safe = /^(image\/(jpeg|png|webp)|application\/pdf)$/.test(mime);
+  return new Response(body, {
     headers: {
-      "content-type": safe ? meta.mime_type : "application/octet-stream", "content-disposition": safe ? "inline" : "attachment",
+      "content-type": safe ? mime : "application/octet-stream", "content-disposition": safe ? "inline" : "attachment",
       "content-security-policy": "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox",
       "x-content-type-options": "nosniff", "cache-control": "private, no-store",
     },

@@ -8,6 +8,9 @@ import express from "express";
 import helmet from "helmet";
 import { AppModule } from "./nest/app.module.js";
 import { openApiDoc } from "./nest/openapi.js";
+import { ENV } from "./nest/env.provider.js";
+import { cfg } from "./advanced/config.js";
+import { recordHttp, render } from "./advanced/metrics.js";
 
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule, { bodyParser: false, logger: ["error", "warn", "log"] });
@@ -15,6 +18,16 @@ async function bootstrap() {
 
   // Behind a reverse proxy (Caddy/nginx), use the real client IP for rate limits. Example: TRUST_PROXY=1
   if (process.env.TRUST_PROXY) app.set("trust proxy", /^\d+$/.test(process.env.TRUST_PROXY) ? Number(process.env.TRUST_PROXY) : process.env.TRUST_PROXY);
+
+  // Prometheus metrics at /metrics (METRICS_ENABLED=1; optional METRICS_TOKEN bearer auth).
+  if (cfg.metrics) {
+    app.use((req: any, res: any, next: any) => { res.on("finish", () => recordHttp(req.method, req.path, res.statusCode)); next(); });
+    const env = app.get(ENV);
+    app.use("/metrics", async (req: any, res: any) => {
+      if (cfg.metricsToken && req.headers.authorization !== `Bearer ${cfg.metricsToken}`) return res.status(401).end();
+      res.type("text/plain; version=0.0.4").send(await render(env));
+    });
+  }
 
   // API docs: Swagger UI static files (no build tools shipped) + the hand-written OpenAPI document.
   const uiDir = createRequire(import.meta.url)("swagger-ui-dist").getAbsoluteFSPath();

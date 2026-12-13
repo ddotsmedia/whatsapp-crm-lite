@@ -9,6 +9,8 @@ import { adminApi } from "../admin.js";
 import { publicApi } from "../connectors.js";
 import { runDue } from "../auto.js";
 import { payPublic } from "../round7.js";
+import { agentReply, teamRoute, telegramWebhook } from "../respond.js";
+import { autoAssign } from "../engage.js";
 import { json } from "../env.js";
 import { bus } from "./events.js";
 import { enqueueEnrich } from "../advanced/enrich.js";
@@ -29,6 +31,17 @@ export class WebhookController {
   /** Payment link page (demo checkout in test mode) and Stripe webhook. */
   @All("pay/*path")
   async pay(@Req() req: ExReq, @Res() res: ExRes) { const r = await toWebRequest(req); await sendWebResponse(res, await payPublic(r, this.env, new URL(r.url).pathname.slice(5).split("/").filter(Boolean))); }
+  /** Telegram bot webhook (TELEGRAM_ENABLED=1 + TELEGRAM_WEBHOOK_SECRET). */
+  @Post("telegram/webhook")
+  @Throttle({ default: { limit: 600, ttl: 60_000 } })
+  async telegram(@Req() req: ExReq, @Res() res: ExRes) {
+    const t = await telegramWebhook(await toWebRequest(req), this.env, ctx);
+    await sendWebResponse(res, t.res);
+    if (!t.contactId) return;
+    bus.emit("inbox", { type: "message" });
+    if (!(await teamRoute(this.env, t.contactId, t.body ?? null))) await autoAssign(this.env, t.contactId);
+    await agentReply(this.env, t.contactId, t.body ?? null, ctx).catch((e) => console.error("agent", e.message));
+  }
   @Get("health")
   health() { this.env.DB.prepare("SELECT 1").first(); return { ok: true, time: new Date().toISOString() }; }
 }

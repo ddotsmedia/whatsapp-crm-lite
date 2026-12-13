@@ -1,7 +1,7 @@
 import { cfg } from "./config.js";
 
 /** OpenAI-compatible helpers (OpenAI, Azure-style proxies, Groq, OpenRouter, Ollama, LM Studio ...). Never called without a key. */
-async function chat(messages: unknown[], model = cfg.aiModel, jsonMode = false): Promise<string> {
+export async function chat(messages: unknown[], model = cfg.aiModel, jsonMode = false): Promise<string> {
   if (!cfg.aiKey) throw new Error("AI_API_KEY not set");
   const r = await fetch(`${cfg.aiBase}/chat/completions`, {
     method: "POST", headers: { authorization: `Bearer ${cfg.aiKey}`, "content-type": "application/json" },

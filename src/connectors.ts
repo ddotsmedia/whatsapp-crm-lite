@@ -1,3 +1,4 @@
+import { onEvent } from "./respond.js";
 import { Env, json, list } from "./env.js";
 import { User } from "./auth.js";
 import { randomToken, sha256 } from "./crypto.js";
@@ -13,6 +14,7 @@ export async function emit(env: Env, ctx: ExecutionContext | undefined, event: s
   const r = await env.DB.prepare(`INSERT INTO deliveries (connector_id, event, payload)
     SELECT id, ?1, ?2 FROM connectors WHERE active = 1 AND (',' || events || ',') LIKE '%,' || ?1 || ',%'`).bind(event, payload).run();
   if (r.meta.changes && ctx) ctx.waitUntil(deliverDue(env));
+  await onEvent(env, ctx, event, data as any).catch((e) => console.error("workflow", e.message));
 }
 
 /** Delivers due webhooks with HMAC-SHA256 signature; exponential backoff, gives up after 8 attempts. */

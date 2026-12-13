@@ -76,6 +76,7 @@ Create a Meta developer app with the WhatsApp product, set `META_APP_SECRET`, `W
 ## Advanced options (all off by default)
 Each is switched on in `.env` (see `.env.example`); nothing calls a paid service unless its key **and** flag are set.
 - **Media archive** (`MEDIA_ARCHIVE=1`): inbound attachments are copied to local disk (`data/media`) or any S3-compatible bucket (`S3_BUCKET`, works with AWS, MinIO, R2, B2). The inbox then serves the archived copy.
+- **respond.io-style extras** (see [docs/RESPOND_FEATURES.md](docs/RESPOND_FEATURES.md)): Click-to-WhatsApp ad lead report, AI writing help in the composer, sales/support teams with keyword routing and closing categories, GDPR export/erase/retention, event workflows (branch, wait, HTTP), AI agent with knowledge base and handoff, Google Sheets/HubSpot sync, Telegram channel. External/AI parts are off by default.
 - **AI assistant** (`AI_ENABLED=1` + `AI_API_KEY`): "Summarize" and "Extract lead details" in the contact panel. Any OpenAI-compatible API (`AI_BASE_URL`, `AI_MODEL`).
 - **Voice-note transcription** (`TRANSCRIBE_ENABLED=1`): Whisper-style `/audio/transcriptions`; transcript shows under the voice note.
 - **Image OCR** (`OCR_ENABLED=1`): text in inbound images via a vision model; shown under the image.

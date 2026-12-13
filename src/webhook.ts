@@ -1,3 +1,4 @@
+import { handleOrderReply } from "./whapi.js";
 import { agentReply, recordReferral, teamRoute } from "./respond.js";
 import { handleFormReply, handleOtherChange, notifyPush } from "./round7.js";
 import { captureJob } from "./jobs.js";
@@ -124,6 +125,7 @@ async function saveMessage(env: Env, pnid: string, waUser: string, m: any, c: an
   if (!alias && res[1].meta.changes && !(await db.prepare("SELECT 1 FROM messages WHERE contact_id = ? AND direction = 'in' LIMIT 1 OFFSET 1").bind(contactId).first()))
     await emit(env, ctx, "contact.created", { contact_id: contactId });
   if (await recordCsat(env, contactId, m)) return;
+  if (await handleOrderReply(env, contactId, m, body, ctx)) return;
   ctx?.waitUntil(notifyPush(env, contactId, body).catch((e) => console.error("push", e.message)));
   if (await handleFormReply(env, contactId, m)) return;
   if (!(await teamRoute(env, contactId, body))) await autoAssign(env, contactId);

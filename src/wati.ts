@@ -1,4 +1,5 @@
 import { Env, json, list } from "./env.js";
+import { storeFlows } from "./whapi.js";
 import { User } from "./auth.js";
 import { sendToContact, inWindow, Outbound, SendResult } from "./send.js";
 import { emit, upsertContact } from "./connectors.js";
@@ -149,14 +150,17 @@ export async function handleStoreEvent(env: Env, platform: string, event: string
   if (event === "order_created") // an order after a reminder counts as recovered
     await db.prepare("UPDATE carts SET status = CASE status WHEN 'reminded' THEN 'recovered' ELSE 'converted' END WHERE contact_id = ? AND status IN ('open', 'reminded')").bind(u.id).run();
   await log((await notify(env, event, u.id, d, ctx)).status, u.id, d);
+  await storeFlows(env, platform, event, u.id, d, ctx);
 }
 
 /** Sends the template mapped to a store event; params are field names from the normalised order (name, order, total, url, tracking). */
-async function notify(env: Env, event: string, contactId: number, d: Record<string, any>, ctx?: ExecutionContext): Promise<SendResult> {
+export async function notify(env: Env, event: string, contactId: number, d: Record<string, any>, ctx?: ExecutionContext): Promise<SendResult> {
   const r = await env.DB.prepare("SELECT * FROM notification_rules WHERE event = ? AND active = 1").bind(event).first<any>();
   if (!r) return { ok: false, status: "no_rule" };
   const params = (JSON.parse(r.params || "[]") as string[]).map((k) => String(d[k] ?? ""));
-  return sendToContact(env, contactId, { template_id: r.template_id, params }, { label: `store:${event}` }, undefined, ctx);
+  const res = await sendToContact(env, contactId, { template_id: r.template_id, params }, { label: `store:${event}` }, undefined, ctx);
+  if (res.id) await env.DB.prepare("UPDATE messages SET flow = ? WHERE id = ?").bind(event, res.id).run(); // per-flow report
+  return res;
 }
 
 /** Cron: sends the cart-recovery template once for carts left open past CART_RECOVERY_MINUTES. */
@@ -264,7 +268,7 @@ export async function watiApi(req: Request, env: Env, user: User, path: string[]
     if (M === "GET") return json((await db.prepare("SELECT n.*, t.name AS template FROM notification_rules n LEFT JOIN templates t ON t.id = n.template_id ORDER BY event").all()).results);
     if (!isAdmin) return json({ error: "admin_only" }, 403);
     if (M === "POST") { const d = await b();
-      if (!["order_created", "order_fulfilled", "order_cancelled", "cart_abandoned"].includes(d.event) || !Number(d.template_id)) return json({ error: "event and template_id required" }, 400);
+      if (!["order_created", "order_fulfilled", "order_cancelled", "cart_abandoned", "order_confirm", "review_request"].includes(d.event) || !Number(d.template_id)) return json({ error: "event and template_id required" }, 400);
       const params = JSON.stringify(list(String(d.params ?? "name")).slice(0, 10));
       return json(await db.prepare(`INSERT INTO notification_rules (event, template_id, params, active) VALUES (?, ?, ?, ?) ON CONFLICT(event) DO UPDATE SET template_id = excluded.template_id, params = excluded.params, active = excluded.active RETURNING *`)
         .bind(d.event, Number(d.template_id), params, d.active === false ? 0 : 1).first()); }

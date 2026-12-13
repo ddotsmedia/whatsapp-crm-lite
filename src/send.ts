@@ -2,6 +2,7 @@ import { Env } from "./env.js";
 import { emit } from "./connectors.js";
 import { applyCost } from "./round7.js";
 import { sendTelegram } from "./respond.js";
+import { sendSocial } from "./wati.js";
 
 export type Outbound = { text: string } | { template_id: number; params?: string[] } | { media: File; caption?: string } | { interactive: string; options: string[]; ids?: string[] } | { form_id: number };
 export interface SendResult { ok: boolean; status: string; error?: string; id?: number }
@@ -38,6 +39,7 @@ export async function sendToContact(env: Env, contactId: number, out: Outbound, 
   if (c.blocked) return { ok: false, status: "error", error: "Contact is blocked" };
   if (c.opted_out) return { ok: false, status: "error", error: "Contact opted out (replied STOP)" };
   if (c.channel === "telegram") return sendTelegram(env, c, out, by, ctx);
+  if (c.channel === "instagram" || c.channel === "messenger") return sendSocial(env, c, out, by, ctx);
 
   let body: string, payload: any, file: File | null = null, category = "service";
   if ("form_id" in out) { // WhatsApp Flow form

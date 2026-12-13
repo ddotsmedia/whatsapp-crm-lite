@@ -24,9 +24,10 @@ services:
       - "127.0.0.1:${CRM_PORT:?Set CRM_PORT in .env to a free port}:8787"
     volumes:
       - crm-data:/app/data
-      - ./backups:/app/backups
+      - crm-backups:/app/backups   # named volume: snap-installed Docker cannot bind-mount folders under /opt
     mem_limit: 512m
     cpus: 1.0
 
 volumes:
   crm-data:
+  crm-backups:

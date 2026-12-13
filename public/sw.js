@@ -8,8 +8,8 @@ self.addEventListener("fetch", (e) => {
   e.respondWith(fetch(e.request).then((r) => { const copy = r.clone(); caches.open("crm-v2").then((c) => c.put(e.request, copy)); return r; }).catch(() => caches.match(e.request)));
 });
 self.addEventListener("push", (e) => {
-  const d = (() => { try { return e.data.json(); } catch { return { title: "CRM Lite", body: e.data?.text() }; } })();
-  e.waitUntil(self.registration.showNotification(d.title || "CRM Lite", { body: d.body, icon: "/icon.svg", data: { url: d.url || "/admin/#inbox" }, tag: "crm-msg", renotify: true }));
+  const d = (() => { try { return e.data.json(); } catch { return { title: "Ddotscrm", body: e.data?.text() }; } })();
+  e.waitUntil(self.registration.showNotification(d.title || "Ddotscrm", { body: d.body, icon: "/icon.svg", data: { url: d.url || "/admin/#inbox" }, tag: "crm-msg", renotify: true }));
 });
 self.addEventListener("notificationclick", (e) => {
   e.notification.close();

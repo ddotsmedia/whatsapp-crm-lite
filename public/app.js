@@ -245,9 +245,9 @@ async function poll() {
   const { body } = await api("contacts?unread=1&status=all");
   const n = body.items.reduce((a, c) => a + c.unread, 0);
   if (lastUnread >= 0 && n > lastUnread) {
-    document.title = `(${n}) WhatsApp CRM`;
+    document.title = `(${n}) Ddotscrm`;
     if ("Notification" in window && Notification.permission === "granted" && document.hidden) new Notification("New WhatsApp message", { body: body.items[0]?.preview || "" });
-  } else if (!n) document.title = "WhatsApp CRM";
+  } else if (!n) document.title = "Ddotscrm";
   lastUnread = n;
   if (me.role === "admin") { // alert admins about new job posts waiting for review
     const j = (await api("jobs/summary")).body.pending ?? 0;

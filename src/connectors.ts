@@ -42,13 +42,13 @@ export async function deliverDue(env: Env) {
 export async function processBroadcasts(env: Env, ctx?: ExecutionContext) {
   const { results } = await env.DB.prepare("SELECT * FROM broadcasts WHERE status = 'sending' ORDER BY id LIMIT 3").all<any>();
   for (const b of results) {
-    const batch = await env.DB.prepare("SELECT contact_id FROM broadcast_recipients WHERE broadcast_id = ? AND status = 'pending' LIMIT 40").bind(b.id).all<any>();
+    const batch = await env.DB.prepare("SELECT contact_id, variant FROM broadcast_recipients WHERE broadcast_id = ? AND status = 'pending' LIMIT 40").bind(b.id).all<any>();
     for (const r of batch.results) {
       const cur = await env.DB.prepare("SELECT status FROM broadcasts WHERE id = ?").bind(b.id).first<any>();
       if (cur?.status !== "sending") break;
       const ok = await env.DB.prepare("UPDATE broadcast_recipients SET status = 'sending' WHERE broadcast_id = ? AND contact_id = ? AND status = 'pending' RETURNING 1").bind(b.id, r.contact_id).first();
       if (!ok) continue;
-      const res = await sendToContact(env, r.contact_id, { template_id: b.template_id, params: JSON.parse(b.params) }, { label: `broadcast:${b.id}` }, b.id, ctx);
+      const res = await sendToContact(env, r.contact_id, r.variant === "B" && b.template_b_id ? { template_id: b.template_b_id, params: JSON.parse(b.params_b) } : { template_id: b.template_id, params: JSON.parse(b.params) }, { label: `broadcast:${b.id}` }, b.id, ctx);
       await env.DB.prepare("UPDATE broadcast_recipients SET status = ? WHERE broadcast_id = ? AND contact_id = ?").bind(res.ok ? res.status : "failed: " + res.error, b.id, r.contact_id).run();
       if (res.error === "Monthly sending limit reached") { await env.DB.prepare("UPDATE broadcasts SET status = 'stopped' WHERE id = ?").bind(b.id).run(); break; }
     }
@@ -129,8 +129,11 @@ export async function integrationsApi(req: Request, env: Env, user: User, path: 
       FROM broadcasts b JOIN templates t ON t.id = b.template_id ORDER BY b.id DESC LIMIT 50`).all()).results);
     if (M === "POST" && !id) {
       if (!b.name || !(await db.prepare("SELECT 1 FROM templates WHERE id = ?").bind(Number(b.template_id)).first())) return json({ error: "Name and template required" }, 400);
-      const r = await db.prepare("INSERT INTO broadcasts (name, template_id, params, tag_id, stage, created_by) VALUES (?, ?, ?, ?, ?, ?) RETURNING id")
-        .bind(String(b.name).slice(0, 80), Number(b.template_id), JSON.stringify((b.params ?? []).map(String)), b.tag_id ? Number(b.tag_id) : null, b.stage || null, user.email).first<any>();
+      // Optional A/B test: variant B template gets split_b % of recipients.
+      const tb = Number(b.template_b_id) && (await db.prepare("SELECT id FROM templates WHERE id = ?").bind(Number(b.template_b_id)).first()) ? Number(b.template_b_id) : null;
+      const r = await db.prepare("INSERT INTO broadcasts (name, template_id, params, tag_id, stage, created_by, template_b_id, params_b, split_b) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id")
+        .bind(String(b.name).slice(0, 80), Number(b.template_id), JSON.stringify((b.params ?? []).map(String)), b.tag_id ? Number(b.tag_id) : null, b.stage || null, user.email,
+          tb, JSON.stringify((b.params_b ?? []).map(String)), Math.min(90, Math.max(10, Number(b.split_b) || 50))).first<any>();
       return json({ ok: true, id: r.id, audience: await audience(db, id || r.id) });
     }
     if (M === "POST" && id && sub === "start") {
@@ -141,6 +144,7 @@ export async function integrationsApi(req: Request, env: Env, user: User, path: 
         WHERE c.opted_in = 1 AND c.opted_out = 0 AND c.blocked = 0 AND c.phone IS NOT NULL
         AND (?2 IS NULL OR c.stage = ?2) AND (?3 IS NULL OR EXISTS (SELECT 1 FROM contact_tags t WHERE t.contact_id = c.id AND t.tag_id = ?3))`)
         .bind(id, bc.stage, bc.tag_id).run();
+      if (bc.template_b_id) await db.prepare("UPDATE broadcast_recipients SET variant = CASE WHEN abs(random()) % 100 < ? THEN 'B' ELSE 'A' END WHERE broadcast_id = ?").bind(bc.split_b, id).run();
       ctx.waitUntil(processBroadcasts(env, ctx));
       return json({ ok: true });
     }

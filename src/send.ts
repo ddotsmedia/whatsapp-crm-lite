@@ -1,7 +1,8 @@
 import { Env } from "./env.js";
 import { emit } from "./connectors.js";
+import { applyCost } from "./round7.js";
 
-export type Outbound = { text: string } | { template_id: number; params?: string[] } | { media: File; caption?: string } | { interactive: string; options: string[]; ids?: string[] };
+export type Outbound = { text: string } | { template_id: number; params?: string[] } | { media: File; caption?: string } | { interactive: string; options: string[]; ids?: string[] } | { form_id: number };
 export interface SendResult { ok: boolean; status: string; error?: string; id?: number }
 
 // WhatsApp Cloud API limits per media type.
@@ -36,8 +37,15 @@ export async function sendToContact(env: Env, contactId: number, out: Outbound, 
   if (c.blocked) return { ok: false, status: "error", error: "Contact is blocked" };
   if (c.opted_out) return { ok: false, status: "error", error: "Contact opted out (replied STOP)" };
 
-  let body: string, payload: any, file: File | null = null;
-  if ("media" in out) {
+  let body: string, payload: any, file: File | null = null, category = "service";
+  if ("form_id" in out) { // WhatsApp Flow form
+    const f = await db.prepare("SELECT * FROM wa_forms WHERE id = ?").bind(out.form_id).first<any>();
+    if (!f) return { ok: false, status: "error", error: "Form not found" };
+    if (!inWindow(c)) return { ok: false, status: "error", error: "Outside the 24-hour window: use a template" };
+    if (env.SEND_MODE === "live" && !f.meta_flow_id) return { ok: false, status: "error", error: "Publish the form in Meta and save its Flow ID first" };
+    body = `${f.body}\n[${f.cta}]`;
+    payload = { type: "interactive", interactive: { type: "flow", body: { text: f.body }, action: { name: "flow", parameters: { flow_message_version: "3", flow_token: `form:${f.id}`, flow_id: f.meta_flow_id, flow_cta: f.cta, flow_action: "navigate", flow_action_payload: { screen: "FORM" } } } } };
+  } else if ("media" in out) {
     file = out.media;
     if (!inWindow(c)) return { ok: false, status: "error", error: "Outside the 24-hour window: use a template" };
     if (!MEDIA_TYPES[file.type]) return { ok: false, status: "error", error: "Unsupported file type" };
@@ -64,6 +72,8 @@ export async function sendToContact(env: Env, contactId: number, out: Outbound, 
   } else {
     const t = await db.prepare("SELECT * FROM templates WHERE id = ?").bind(out.template_id).first<any>();
     if (!t) return { ok: false, status: "error", error: "Template not found" };
+    if (["REJECTED", "PAUSED", "DISABLED"].includes(t.status)) return { ok: false, status: "error", error: `Template is ${t.status.toLowerCase()} in Meta` };
+    category = t.category;
     const params = (out.params ?? []).map((p) => String(p).slice(0, 500));
     body = t.body.replace(/\{\{(\d+)\}\}/g, (_: string, n: string) => params[Number(n) - 1] ?? `{{${n}}}`);
     payload = { type: "template", template: { name: t.name, language: { code: t.language },
@@ -100,6 +110,7 @@ export async function sendToContact(env: Env, contactId: number, out: Outbound, 
     VALUES (?, ?, ?, 'out', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`)
     .bind(c.id, c.phone_number_id, waId, payload.type, body || null, status, error, by.userId ?? null, broadcastId ?? null, new Date().toISOString(),
       file ? payload[payload.type].id ?? null : null, file?.type ?? null, file ? safeName(file.name) : null).first<{ id: number }>();
+  if (status !== "failed") await applyCost(env, row!.id, category, c.phone);
   await db.prepare("UPDATE contacts SET last_message_at = ?, closed = 0 WHERE id = ?").bind(new Date().toISOString(), c.id).run();
   if (status !== "failed") await emit(env, ctx, "message.sent", { contact_id: c.id, message_id: row!.id, type: payload.type, body, by: by.label });
   return status === "failed" ? { ok: false, status, error: error!, id: row!.id } : { ok: true, status, id: row!.id };

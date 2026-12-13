@@ -8,6 +8,7 @@ import { currentUser, login, logout } from "../auth.js";
 import { adminApi } from "../admin.js";
 import { publicApi } from "../connectors.js";
 import { runDue } from "../auto.js";
+import { payPublic } from "../round7.js";
 import { json } from "../env.js";
 import { bus } from "./events.js";
 
@@ -24,6 +25,9 @@ export class WebhookController {
     if (req.method === "POST" && r.status === 200) bus.emit("inbox", { type: "message" });
     await sendWebResponse(res, r);
   }
+  /** Payment link page (demo checkout in test mode) and Stripe webhook. */
+  @All("pay/*path")
+  async pay(@Req() req: ExReq, @Res() res: ExRes) { const r = await toWebRequest(req); await sendWebResponse(res, await payPublic(r, this.env, new URL(r.url).pathname.slice(5).split("/").filter(Boolean))); }
   @Get("health")
   health() { this.env.DB.prepare("SELECT 1").first(); return { ok: true, time: new Date().toISOString() }; }
 }

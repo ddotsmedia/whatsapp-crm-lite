@@ -72,3 +72,6 @@ Create a Meta developer app with the WhatsApp product, set `META_APP_SECRET`, `W
 ## Tests
 
 `npm test` covers the crypto unit tests. `npm run e2e` starts the app locally and checks signatures, allowlist, duplicate and concurrent delivery, contacts without a phone number, unread tracking, filters, tags, roles and blocking.
+
+## Round 7 features
+Consent log (every opt-in/out, keyword vs team, CSV export) · installable PWA with push alerts (🔔 in the sidebar) · appointments with reminders · payment links (Stripe, custom URL, or demo checkout) · Meta template sync + approval status (rejected/paused templates are blocked) · per-message cost estimates (editable rate table) · WhatsApp Flows forms (Flow JSON generator, responses update the contact) · agent leaderboard · broadcast A/B tests · call log (calling is a stub behind `CALLING_ENABLED`). Subscribe the Meta webhook to `message_template_status_update` and `calls` too. Migration `0009_round7.sql` runs on start.

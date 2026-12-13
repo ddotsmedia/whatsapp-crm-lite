@@ -8,18 +8,24 @@ const TTL_HOURS = 12;
 export async function login(req: Request, env: Env): Promise<Response> {
   const { email, password } = (await req.json().catch(() => ({}))) as any;
   if (typeof email !== "string" || typeof password !== "string") return json({ error: "bad_request" }, 400);
-  const u = await env.DB.prepare("SELECT id, password_hash FROM admin_users WHERE email = ? AND disabled = 0")
-    .bind(email.trim().toLowerCase()).first<{ id: number; password_hash: string }>();
+  const u = await env.DB.prepare("SELECT id, password_hash, disabled, pending FROM admin_users WHERE email = ? AND (disabled = 0 OR pending = 1)")
+    .bind(email.trim().toLowerCase()).first<{ id: number; password_hash: string; disabled: number; pending: number }>();
   // Always run a hash so response time doesn't reveal whether the email exists.
   const ok = await verifyPassword(password, u?.password_hash ?? "pbkdf2$100000$00$00");
   if (!u || !ok) return json({ error: "invalid_login" }, 401);
+  if (u.pending) return json({ error: "pending_approval" }, 403);
+  return json({ ok: true }, 200, { "set-cookie": await startSession(env, u.id) });
+}
+
+/** Creates a session row and returns the Set-Cookie header value. */
+export async function startSession(env: Env, userId: number): Promise<string> {
   const token = randomToken();
   await env.DB.batch([
     env.DB.prepare("DELETE FROM admin_sessions WHERE expires_at < datetime('now')"),
     env.DB.prepare(`INSERT INTO admin_sessions (token_hash, user_id, expires_at) VALUES (?, ?, datetime('now', '+${TTL_HOURS} hours'))`)
-      .bind(await sha256(token), u.id),
+      .bind(await sha256(token), userId),
   ]);
-  return json({ ok: true }, 200, { "set-cookie": `${COOKIE}=${token}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=${TTL_HOURS * 3600}` });
+  return `${COOKIE}=${token}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=${TTL_HOURS * 3600}`;
 }
 
 export async function logout(req: Request, env: Env): Promise<Response> {

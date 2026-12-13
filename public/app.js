@@ -33,10 +33,46 @@ const when = (s) => s ? new Date(s.endsWith("Z") ? s : s + "Z").toLocaleString()
 function showLogin() {
   me = null; $("#sidebar").hidden = true;
   app.replaceChildren($("#login-tpl").content.cloneNode(true));
-  $("#login").onsubmit = async (e) => {
+  const form = $("#login"), err = $(".err"), sub = $("#login p.muted");
+  let mode = "signin";
+  const setMode = (m) => {
+    mode = m; err.textContent = "";
+    form.querySelectorAll(".su-only").forEach((x) => (x.hidden = m !== "signup"));
+    form.querySelectorAll(".si-only").forEach((x) => (x.hidden = m === "signup"));
+    form.password2.required = m === "signup";
+    form.password.autocomplete = m === "signup" ? "new-password" : "current-password";
+    form.password.minLength = m === "signup" ? 12 : 0;
+    $("#login-btn").textContent = m === "signup" ? "Create account" : "Sign in";
+    sub.textContent = m === "signup" ? "Create your account. An admin approves new accounts before you can sign in." : "Sign in to your WhatsApp inbox";
+    $("#social").querySelectorAll("a").forEach((a) => (a.lastChild.textContent = (m === "signup" ? "Sign up with " : "Continue with ") + a.dataset.label));
+  };
+  $("#to-signup").onclick = (e) => { e.preventDefault(); setMode("signup"); };
+  $("#to-signin").onclick = (e) => { e.preventDefault(); setMode("signin"); };
+  const q = new URLSearchParams(location.search);
+  const msgs = { pending: "Thanks! Your account is waiting for an admin to approve it.", state: "Sign-in expired. Please try again.", cancelled: "Sign-in was cancelled.",
+    provider: "That sign-in provider returned an error. Please try again.", no_email: "The provider didn't share an email address.", email_in_use: "That email already has an account. Sign in with your password.",
+    disabled: "This account is disabled.", signup_disabled: "New sign-ups are closed." };
+  const flash = q.get("signup") === "pending" ? msgs.pending : q.get("signin") === "error" ? msgs[q.get("reason")] || "Sign-in failed" : "";
+  if (flash) { err.textContent = flash; err.classList.toggle("ok", q.get("signup") === "pending"); history.replaceState(null, "", location.pathname); }
+  fetch("/api/auth-options").then((r) => r.json()).then((o) => {
+    $("#su-switch").hidden = !o.signup;
+    if (o.providers?.length) {
+      $("#social").hidden = false;
+      $("#social").append(...o.providers.map((p) => el("a", { class: "btn social-btn " + p.id, href: "/auth/" + p.id, "data-label": p.label }, el("span", { class: "sico" }, ({ google: "G", facebook: "f", apple: "", microsoft: "⊞" })[p.id] || "•"), " Continue with " + p.label)));
+    }
+  }).catch(() => {});
+  form.onsubmit = async (e) => {
     e.preventDefault();
-    const f = new FormData(e.target);
-    (await send("login", { email: f.get("email"), password: f.get("password") })).ok ? start() : ($(".err").textContent = "Sign-in failed");
+    const f = new FormData(form); err.classList.remove("ok");
+    if (mode === "signup") {
+      if (f.get("password") !== f.get("password2")) return (err.textContent = "Passwords don't match");
+      const r = await send("signup", { email: f.get("email"), password: f.get("password") });
+      if (!r.ok) return (err.textContent = r.body.error || "Sign-up failed");
+      setMode("signin"); form.reset(); err.textContent = msgs.pending; err.classList.add("ok");
+      return;
+    }
+    const r = await send("login", { email: f.get("email"), password: f.get("password") });
+    r.ok ? start() : (err.textContent = r.body.error === "pending_approval" ? "Your account is waiting for an admin to approve it." : "Sign-in failed");
   };
 }
 async function loadMe() { const keep = me && { quick: me.quick, templates: me.templates, sequences: me.sequences }; me = { ...keep, ...(await api("me")).body }; }
@@ -433,8 +469,8 @@ async function settings() {
     el("select", { name: "role" }, opt("reviewer", "agent"), opt("admin", "admin")), el("button", { class: "primary" }, "Add user"));
   const users = el("table", {}, el("tr", {}, ["Email", "Role", "Status", ""].map((h) => el("th", {}, h))), me.users.map((u) => el("tr", {},
     el("td", {}, u.email), el("td", {}, el("select", { onchange: async (e) => { const r = await send(`users/${u.id}`, { role: e.target.value }, "PATCH"); r.ok ? settings() : alertErr(r); } }, opt("reviewer", "agent", u.role), opt("admin", "admin", u.role))),
-    el("td", {}, u.disabled ? "disabled" : "active"),
-    el("td", {}, el("button", { onclick: async () => { const r = await send(`users/${u.id}`, { disabled: !u.disabled }, "PATCH"); r.ok ? settings() : alertErr(r); } }, u.disabled ? "Enable" : "Disable"), " ",
+    el("td", {}, u.pending ? el("b", { class: "err" }, "pending approval") : u.disabled ? "disabled" : "active"),
+    el("td", {}, el("button", { class: u.pending ? "primary" : "", onclick: async () => { const r = await send(`users/${u.id}`, { disabled: !u.disabled }, "PATCH"); r.ok ? settings() : alertErr(r); } }, u.pending ? "Approve" : u.disabled ? "Enable" : "Disable"), " ",
       el("button", { onclick: async () => { const p = prompt("New password (12+ characters)"); if (p) { const r = await send(`users/${u.id}`, { password: p }, "PATCH"); r.ok ? toast("Password changed") : alertErr(r); } } }, "Reset password")))));
   const tags = me.tags.map((t) => el("div", { class: "row" }, tagEl(t), el("input", { type: "color", value: t.color, style: "width:50px", onchange: async (e) => { await send(`tags/${t.id}`, { color: e.target.value }, "PATCH"); settings(); } }),
     el("button", { class: "danger", onclick: async () => { if (confirm(`Delete tag "${t.name}" from all contacts?`)) { await api(`tags/${t.id}`, { method: "DELETE" }); settings(); } } }, "Delete")));

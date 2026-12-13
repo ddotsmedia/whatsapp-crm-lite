@@ -16,7 +16,7 @@ export function createEnv(): Env & { db: SqliteD1 } {
     ALLOWED_PHONE_NUMBER_IDS: e.ALLOWED_PHONE_NUMBER_IDS ?? "", ALLOWED_WABA_IDS: e.ALLOWED_WABA_IDS ?? "", NUMBER_LABELS: e.NUMBER_LABELS ?? "",
     GRAPH_API_VERSION: e.GRAPH_API_VERSION || "v23.0", STAGES: e.STAGES || "new,qualified,customer,lost", JOB_INTAKE_NUMBERS: e.JOB_INTAKE_NUMBERS || "",
     SEND_MODE: e.SEND_MODE || "simulate", MONTHLY_SEND_LIMIT: e.MONTHLY_SEND_LIMIT || "1000", MONTHLY_MARKETING_LIMIT: e.MONTHLY_MARKETING_LIMIT || "100",
-    ...Object.fromEntries(Object.entries(e).filter(([k]) => /_TOKEN$|_SECRET$/.test(k))),
+    ...Object.fromEntries(Object.entries(e).filter(([k]) => /_TOKEN$|_SECRET$|^(GOOGLE|FACEBOOK|APPLE|MICROSOFT)_|^(SIGNUP_ENABLED|OAUTH_REDIRECT_BASE)$/.test(k))),
   } as any;
 }
 

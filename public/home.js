@@ -8,7 +8,7 @@
     chips.appendChild(b); return b;
   }
   chip("All", "").classList.add("on");
-  secs.forEach(function (s) { chip(s.querySelector(".ic").textContent + " " + s.dataset.cat, s.dataset.cat); });
+  secs.forEach(function (s) { chip(s.dataset.cat, s.dataset.cat); });
   function run() {
     var t = q.value.trim().toLowerCase(), n = 0;
     secs.forEach(function (s) {

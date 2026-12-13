@@ -51,11 +51,11 @@ async function bootstrap() {
   app.use("/docs/ui", express.static(uiDir, { index: false }));
   app.use("/docs/init.js", (_req: any, res: any) => res.type("js").send(`window.onload=()=>{window.ui=SwaggerUIBundle({url:"/docs/openapi.json",dom_id:"#swagger-ui"})}`));
   app.use("/docs/openapi.json", (_req: any, res: any) => res.json(openApiDoc));
-  app.use(/^\/docs\/?$/, (_req: any, res: any) => res.type("html").send(`<!doctype html><html><head><meta charset="utf-8"><title>WhatsApp CRM API</title>
+  app.use(/^\/docs\/?$/, (_req: any, res: any) => res.type("html").send(`<!doctype html><html><head><meta charset="utf-8"><title>Ddotscrm API</title>
 <link rel="stylesheet" href="/docs/ui/swagger-ui.css"></head><body><div id="swagger-ui"></div><script src="/docs/ui/swagger-ui-bundle.js"></script><script src="/docs/init.js"></script></body></html>`));
   app.enableShutdownHooks();
   const port = Number(process.env.PORT || 8787);
   await app.listen(port, process.env.HOST || "127.0.0.1");
-  new Logger("CRM").log(`WhatsApp CRM running on http://localhost:${port} (public: /, admin: /admin, API docs: /docs)`);
+  new Logger("CRM").log(`Ddotscrm running on http://localhost:${port} (public: /, admin: /admin, API docs: /docs)`);
 }
 bootstrap();

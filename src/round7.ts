@@ -175,7 +175,7 @@ export async function round7Api(req: Request, env: Env, user: User, path: string
     }
     if (M === "POST" && idStr === "test") {
       const subs = (await db.prepare("SELECT sub_json FROM push_subs WHERE user_id = ?").bind(user.id).all<any>()).results, k = await vapid(env);
-      const out = await Promise.allSettled(subs.map((s) => webpush.sendNotification(JSON.parse(s.sub_json), JSON.stringify({ title: "CRM Lite", body: "Push alerts work 🎉", url: "/admin/#home" }), { vapidDetails: { subject: String(env.VAPID_SUBJECT ?? "mailto:admin@localhost"), ...k } })));
+      const out = await Promise.allSettled(subs.map((s) => webpush.sendNotification(JSON.parse(s.sub_json), JSON.stringify({ title: "Ddotscrm", body: "Push alerts work 🎉", url: "/admin/#home" }), { vapidDetails: { subject: String(env.VAPID_SUBJECT ?? "mailto:admin@localhost"), ...k } })));
       return json({ sent: out.filter((o) => o.status === "fulfilled").length, devices: subs.length });
     }
   }

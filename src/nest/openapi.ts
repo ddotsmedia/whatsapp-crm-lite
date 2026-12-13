@@ -3,7 +3,7 @@ const contact = { type: "object", properties: { id: { type: "integer" }, name: {
 const ok = (schema: object) => ({ 200: { description: "OK", content: { "application/json": { schema } } }, 401: { description: "Missing or invalid API key" } });
 export const openApiDoc = {
   openapi: "3.0.3",
-  info: { title: "WhatsApp CRM Lite API", version: "1.0.0", description: "Create an API key in Settings → API keys and send it as `Authorization: Bearer <key>`." },
+  info: { title: "Ddotscrm API", version: "1.0.0", description: "Create an API key in Settings → API keys and send it as `Authorization: Bearer <key>`." },
   components: { securitySchemes: { bearer: { type: "http", scheme: "bearer" } } },
   security: [{ bearer: [] }],
   paths: {

@@ -144,8 +144,10 @@ async function saveMessage(env: Env, pnid: string, waUser: string, m: any, c: an
   if ((await handleFormReply(env, contactId, m)) || (await callPermissionReply(env, contactId, m))) return;
   if (optOut === null && (await resumeAsk(env, contactId, m, body, ctx))) return;
   if (!(await teamRoute(env, contactId, body))) await autoAssign(env, contactId);
-  await emit(env, ctx, "message.received", { contact_id: contactId, wa_message_id: m.id, type: m.type, body });
-  const msgRow = await db.prepare("SELECT id FROM messages WHERE phone_number_id = ? AND wa_message_id = ?").bind(pnid, m.id).first<{ id: number }>();
+  const msgRow = await db.prepare("SELECT id, media_id, media_mime, media_filename FROM messages WHERE phone_number_id = ? AND wa_message_id = ?").bind(pnid, m.id).first<any>();
+  const who = await db.prepare("SELECT phone, name FROM contacts WHERE id = ?").bind(contactId).first<any>();
+  await emit(env, ctx, "message.received", { contact_id: contactId, message_id: msgRow?.id ?? null, wa_message_id: m.id, phone_number_id: pnid, from: who?.phone ?? waUser, name: who?.name ?? null, type: m.type, body,
+    media: msgRow?.media_id ? { mime: msgRow.media_mime, filename: msgRow.media_filename, url: `/api/v1/messages/${msgRow.id}/media` } : null });
   if (await captureJob(env, ctx, pnid, contactId, msgRow?.id ?? null, body, String(m.type ?? "unknown"))) return;
   if (optOut === null && (await qualifyReply(env, contactId, body, ctx))) return;
   if (optOut !== null || (await handleFlow(env, contactId, m, body, ctx))) return;

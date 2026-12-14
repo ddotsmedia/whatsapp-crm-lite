@@ -201,7 +201,7 @@ const log = (db: D1Database, contactId: number, user: User, action: string, deta
   db.prepare("INSERT INTO activity (contact_id, user_email, action, detail) VALUES (?, ?, ?, ?)").bind(contactId, user.email, action, JSON.stringify(detail));
 
 /** Streams an attachment from Meta's media API to a signed-in user. Nothing is stored or made public. */
-async function media(env: Env, messageId: number): Promise<Response> {
+export async function media(env: Env, messageId: number): Promise<Response> {
   const m = await env.DB.prepare("SELECT media_id, media_key, media_mime FROM messages WHERE id = ?").bind(messageId).first<{ media_id: string; media_key: string | null; media_mime: string | null }>();
   if (!m?.media_id) return json({ error: "no_media" }, 404);
   const stored = m.media_key ? await storage().get(m.media_key) : null; // archived copy (MEDIA_ARCHIVE=1)

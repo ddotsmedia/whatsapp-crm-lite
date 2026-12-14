@@ -173,6 +173,7 @@ export async function publicApi(req: Request, env: Env, path: string[], ctx: Exe
   const db = env.DB, M = req.method, [res, idStr, sub] = path, id = Number(idStr);
   const b = M === "POST" ? (((await req.json().catch(() => ({}))) ?? {}) as Record<string, any>) : {};
   if (res === "notify" && M === "POST") return notifyApi(env, b, key.name, ctx);
+  if (res === "messages" && id && sub === "media" && M === "GET") return (await import("./admin.js")).media(env, id); // attachment bytes, API key auth
   if (res !== "contacts") return json({ error: "not_found" }, 404);
   if (!idStr && M === "GET") {
     const q = new URL(req.url).searchParams;

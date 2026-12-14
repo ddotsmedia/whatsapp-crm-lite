@@ -1,3 +1,4 @@
+import { allowedIds } from "./numbers.js";
 import { onEvent } from "./respond.js";
 import { notifyApi } from "./wati.js";
 import { Env, json, list } from "./env.js";
@@ -199,7 +200,7 @@ export async function publicApi(req: Request, env: Env, path: string[], ctx: Exe
 export async function upsertContact(env: Env, b: Record<string, any>, by: string, ctx?: ExecutionContext): Promise<{ id: number; created: boolean } | { error: string }> {
   const phone = String(b.phone ?? "").replace(/[^\d]/g, "");
   if (phone.length < 8 || phone.length > 15) return { error: "phone must be 8-15 digits in international format" };
-  const nums = list(env.ALLOWED_PHONE_NUMBER_IDS);
+  const nums = await allowedIds(env);
   const pnid = b.phone_number_id && nums.includes(String(b.phone_number_id)) ? String(b.phone_number_id) : nums[0];
   if (!pnid) return { error: "ALLOWED_PHONE_NUMBER_IDS is not configured" };
   const stages = list(env.STAGES || "new,qualified,customer,lost");

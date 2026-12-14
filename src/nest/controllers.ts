@@ -1,3 +1,4 @@
+import { tempLogin } from "../account.js";
 import { All, Controller, Get, Inject, Post, Req, Res } from "@nestjs/common";
 import { Throttle } from "@nestjs/throttler";
 import type { Request as ExReq, Response as ExRes } from "express";
@@ -109,6 +110,9 @@ export class AuthController {
 @Controller("auth")
 export class OAuthController {
   constructor(@Inject(ENV) private env: any) {}
+  @Get("temp/:token")
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
+  async temp(@Req() req: ExReq, @Res() res: ExRes) { await sendWebResponse(res, await tempLogin(await toWebRequest(req), this.env, String(req.params.token))); }
   @Get(":provider")
   @Throttle({ default: { limit: 20, ttl: 60_000 } })
   async start(@Req() req: ExReq, @Res() res: ExRes) { await sendWebResponse(res, await oauth(await toWebRequest(req), this.env, String(req.params.provider), false)); }

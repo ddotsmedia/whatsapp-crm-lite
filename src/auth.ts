@@ -38,7 +38,7 @@ export async function currentUser(req: Request, env: Env): Promise<User | null> 
   const t = token(req);
   if (!t) return null;
   return env.DB.prepare(`SELECT u.id, u.email, u.role FROM admin_sessions s JOIN admin_users u ON u.id = s.user_id
-    WHERE s.token_hash = ? AND s.expires_at > datetime('now') AND u.disabled = 0`).bind(await sha256(t)).first<User>();
+    WHERE s.token_hash = ? AND s.expires_at > datetime('now') AND u.disabled = 0 AND (u.expires_at IS NULL OR u.expires_at > datetime('now'))`).bind(await sha256(t)).first<User>();
 }
 
 const token = (req: Request) => /(?:^|;\s*)wcl_session=([a-f0-9]{64})/.exec(req.headers.get("cookie") ?? "")?.[1];

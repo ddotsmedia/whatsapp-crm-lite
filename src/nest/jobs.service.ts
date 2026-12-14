@@ -1,3 +1,4 @@
+import { forEachWorkspace } from "../workspaces.js";
 import { Inject, Injectable } from "@nestjs/common";
 import { Cron } from "@nestjs/schedule";
 import { ENV, ctx } from "./env.provider.js";
@@ -10,7 +11,7 @@ import { start as startQueue } from "../advanced/queue.js";
 export class JobsService {
   constructor(@Inject(ENV) private env: any) { setupEnrich(env); startQueue(); }
   @Cron("*/20 * * * * *")
-  tick() { runDue(this.env, ctx, true); }
+  tick() { forEachWorkspace((e) => runDue(e, ctx, true)); }
   /** Catch-up for media that arrived while the app was down (no-op unless a media feature is on). */
   @Cron("0 */5 * * * *")
   enrich() { enqueueEnrich(); }

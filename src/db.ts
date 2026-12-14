@@ -23,7 +23,7 @@ class Statement implements D1PreparedStatement {
 /** SQLite database with the same small API the app uses (prepare/bind/first/all/run/batch). batch() is one transaction. */
 export class SqliteD1 implements D1Database {
   readonly db: DatabaseSync;
-  constructor(path: string) {
+  constructor(readonly path: string) {
     if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
     this.db = new DatabaseSync(path);
     this.db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;");

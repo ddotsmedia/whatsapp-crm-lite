@@ -1,3 +1,5 @@
+import { bus } from "./nest/events.js";
+import { als, otherEnvs } from "./workspaces.js";
 import { allowedIds, allowedWabas } from "./numbers.js";
 import { handleOrderReply } from "./whapi.js";
 import { maybeUnsorted } from "./kommo.js";
@@ -37,6 +39,7 @@ export async function handleWebhook(req: Request, env: Env, ctx?: ExecutionConte
 
   try {
     await persist(env, payload, ctx);
+    if (!(env as any).WORKSPACE) for (const w of await otherEnvs()) await als.run(w, async () => { if (await persist(w, payload, ctx)) bus.emit("inbox", { type: "message" }); });
   } catch (e) {
     console.error("intake persistence failed", (e as Error).message);
     return new Response("Intake unavailable", { status: 503 }); // Meta retries

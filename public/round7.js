@@ -36,7 +36,7 @@ async function sideExtras(id) {
         async (d) => { const r = await send("payments", { ...d, contact_id: id, send: !!d.send }); r.ok ? (toast(`Link created (${r.body.provider}).` + sentNote(r)), openContact(id)) : alertErr(r); }, "Create link")) }, "💳 Payment link"),
       forms.length && el("button", { onclick: () => show(form([el("select", { name: "form" }, forms.map((f) => opt(f.id, f.name)))],
         async (d) => { const r = await send(`forms/${d.form}/send`, { contact_id: id }); r.body.ok ? (toast("Form sent (" + r.body.status + ")"), openContact(id)) : alertErr({ body: r.body }); }, "Send form")) }, "📝 Send form"),
-      el("button", { onclick: async () => { const r = await send("calls", { contact_id: id }); r.ok ? (toast("Call logged (" + r.body.status + ")"), openContact(id)) : alertErr(r); } }, "📞 Call")),
+      el("button", { onclick: async () => { if (window.waCall) return waCall(id); const r = await send("calls", { contact_id: id }); r.ok ? (toast("Call logged (" + r.body.status + ")"), openContact(id)) : alertErr(r); } }, "📞 Call")),
     panel,
     ap.slice(0, 5).map((a) => el("p", { class: "muted" }, `📅 ${when(a.starts_at)} · ${a.title} · ${a.status}`)),
     pay.slice(0, 5).map((p) => el("p", { class: "muted" }, `💳 ${p.currency} ${money(p.amount)} · ${p.status} `, el("a", { href: p.url, target: "_blank", rel: "noopener" }, "link"))),
@@ -84,7 +84,7 @@ async function leaderboard(days = 30) {
 }
 async function calls() {
   const list = (await api("calls")).body;
-  app.replaceChildren(el("h1", {}, "Calls"), el("p", { class: "muted" }, "Call log from the WhatsApp Calling API webhook. Starting calls from the app is a stub: it needs CALLING_ENABLED=1 and only logs a simulated call until a browser softphone is added."),
+  app.replaceChildren(el("h1", {}, "Calls"), el("p", { class: "muted" }, "Call log from the WhatsApp Calling API webhook. Answer incoming calls from the ringing bar and call customers with 📞 Call on a contact. Needs CALLING_ENABLED=1 and the Calling API turned on for your number in Meta. Outgoing calls need the customer's permission first; while SEND_MODE is not live, calls are simulated."),
     el("div", { class: "card" }, list.length ? table(["When", "Contact", "Direction", "Status", "Seconds", "By"], list.map((c) => el("tr", {}, el("td", {}, when(c.created_at)), el("td", {}, c.contact_id ? who(c) : "unknown"), el("td", {}, c.direction), el("td", {}, c.status), el("td", {}, c.seconds ?? ""), el("td", {}, c.by_user || "")))) : el("p", { class: "muted" }, "No calls yet.")));
 }
 async function templates() {

@@ -1,3 +1,4 @@
+import { callPermissionReply } from "./calling.js";
 import { qualifyReply } from "./qualify.js";
 import { bus } from "./nest/events.js";
 import { als, otherEnvs } from "./workspaces.js";
@@ -133,7 +134,7 @@ async function saveMessage(env: Env, pnid: string, waUser: string, m: any, c: an
   if (await recordCsat(env, contactId, m)) return;
   if (await handleOrderReply(env, contactId, m, body, ctx)) return;
   ctx?.waitUntil(notifyPush(env, contactId, body).catch((e) => console.error("push", e.message)));
-  if (await handleFormReply(env, contactId, m)) return;
+  if ((await handleFormReply(env, contactId, m)) || (await callPermissionReply(env, contactId, m))) return;
   if (!(await teamRoute(env, contactId, body))) await autoAssign(env, contactId);
   await emit(env, ctx, "message.received", { contact_id: contactId, wa_message_id: m.id, type: m.type, body });
   const msgRow = await db.prepare("SELECT id FROM messages WHERE phone_number_id = ? AND wa_message_id = ?").bind(pnid, m.id).first<{ id: number }>();

@@ -16,6 +16,7 @@ export class RealtimeGateway implements OnGatewayInit, OnGatewayConnection, OnGa
   constructor(@Inject(ENV) private env: any) {}
   afterInit() {
     const timers = new Map<string, NodeJS.Timeout>(); // coalesce bursts, per workspace (the emitter's workspace is the current one)
+    bus.on("call", (e) => this.server.to("team:" + currentSlug()).emit("call", e));
     bus.on("inbox", (e) => { const room = "team:" + currentSlug(); if (timers.has(room)) return; timers.set(room, setTimeout(() => { timers.delete(room); this.server.to(room).emit("inbox", e); }, 300)); });
   }
   async handleConnection(s: Socket) {

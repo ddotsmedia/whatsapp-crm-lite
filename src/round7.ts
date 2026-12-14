@@ -1,3 +1,4 @@
+import { handleCallEvent } from "./calling.js";
 import webpush from "web-push";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { Env, json, list } from "./env.js";
@@ -124,11 +125,7 @@ export async function handleOtherChange(env: Env, change: any) {
       .bind(String(v.event ?? "").toUpperCase().slice(0, 20), v.reason && v.reason !== "NONE" ? String(v.reason).slice(0, 300) : null, String(v.message_template_id ?? ""), String(v.message_template_name ?? ""), String(v.message_template_language ?? "")).run();
   } else if (change?.field === "calls") {
     const pnid = String(v.metadata?.phone_number_id ?? "");
-    for (const call of (Array.isArray(v.calls) ? v.calls : []).slice(0, 20)) {
-      const c = await env.DB.prepare("SELECT id FROM contacts WHERE phone_number_id = ? AND (phone = ? OR wa_user_id = ?)").bind(pnid, String(call.from ?? call.to ?? ""), String(call.from ?? call.to ?? "")).first<any>();
-      await env.DB.prepare("INSERT INTO calls (contact_id, wa_call_id, direction, status, seconds) VALUES (?, ?, ?, ?, ?)")
-        .bind(c?.id ?? null, String(call.id ?? ""), call.direction === "BUSINESS_INITIATED" ? "out" : "in", String(call.event ?? call.status ?? "event").slice(0, 30), Number(call.duration) || null).run();
-    }
+    for (const call of (Array.isArray(v.calls) ? v.calls : []).slice(0, 20)) await handleCallEvent(env, pnid, call);
   }
 }
 
@@ -312,7 +309,7 @@ export async function round7Api(req: Request, env: Env, user: User, path: string
   }
 
   if (res === "calls") {
-    if (M === "GET") return json((await db.prepare("SELECT k.*, c.name AS contact_name, c.phone AS contact_phone FROM calls k LEFT JOIN contacts c ON c.id = k.contact_id WHERE (?1 IS NULL OR k.contact_id = ?1) ORDER BY k.id DESC LIMIT 300").bind(Number(q.get("contact_id")) || null).all()).results);
+    if (M === "GET") return json((await db.prepare("SELECT k.id, k.contact_id, k.wa_call_id, k.direction, k.status, k.seconds, k.by_user, k.created_at, k.ended_at, c.name AS contact_name, c.phone AS contact_phone FROM calls k LEFT JOIN contacts c ON c.id = k.contact_id WHERE (?1 IS NULL OR k.contact_id = ?1) ORDER BY k.id DESC LIMIT 300").bind(Number(q.get("contact_id")) || null).all()).results);
     if (M === "POST") {
       if (env.CALLING_ENABLED !== "1") return json({ error: "Calling is off. Set CALLING_ENABLED=1 once your number has the WhatsApp Calling API enabled." }, 501);
       if (live(env)) return json({ error: "Live calling needs a browser softphone (WebRTC), which isn't built yet. Calls are logged from the webhook." }, 501);

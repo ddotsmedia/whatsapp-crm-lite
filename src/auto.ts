@@ -39,10 +39,6 @@ export function runDue(env: Env, ctx: ExecutionContext, force = false) {
   ctx.waitUntil(Promise.all([sendScheduled(env, ctx), deliverDue(env), processBroadcasts(env, ctx), remindAppointments(env, ctx), resumeWorkflows(env, ctx), recoverCarts(env, ctx), runStoreFlows(env, ctx), runDateRules(env, ctx), purgeOld(env)]).catch((e) => console.error("background", e.message)));
 }
 
-export const numbers = (env: Env) => {
-  const labels = Object.fromEntries(list(env.NUMBER_LABELS).map((x) => x.split(":")).map(([k, ...v]) => [k, v.join(":")]));
-  return list(env.ALLOWED_PHONE_NUMBER_IDS).map((id) => ({ id, label: labels[id] || id }));
-};
 
 export async function autoApi(req: Request, env: Env, user: User, path: string[], ctx: ExecutionContext): Promise<Response | null> {
   const db = env.DB, M = req.method, [res, idStr, sub] = path, id = Number(idStr), isAdmin = user.role === "admin";

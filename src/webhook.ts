@@ -1,3 +1,4 @@
+import { allowedIds, allowedWabas } from "./numbers.js";
 import { handleOrderReply } from "./whapi.js";
 import { maybeUnsorted } from "./kommo.js";
 import { agentReply, recordReferral, teamRoute } from "./respond.js";
@@ -45,8 +46,8 @@ export async function handleWebhook(req: Request, env: Env, ctx?: ExecutionConte
 
 /** Saves every accepted message exactly once (DB unique key) and bumps its conversation, in one transaction per message. */
 export async function persist(env: Env, payload: any, ctx?: ExecutionContext): Promise<number> {
-  const phones = new Set(list(env.ALLOWED_PHONE_NUMBER_IDS));
-  const wabas = new Set(list(env.ALLOWED_WABA_IDS));
+  const phones = new Set(await allowedIds(env));
+  const wabas = new Set(await allowedWabas(env));
   let saved = 0;
   for (const entry of payload.entry.slice(0, 50)) {
     if (wabas.size && !wabas.has(String(entry?.id))) continue;

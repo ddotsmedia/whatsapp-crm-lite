@@ -1,3 +1,4 @@
+import { tokenFor } from "./numbers.js";
 import { Env } from "./env.js";
 import { emit } from "./connectors.js";
 import { applyCost } from "./round7.js";
@@ -93,17 +94,18 @@ export async function sendToContact(env: Env, contactId: number, out: Outbound, 
   let waId = `sim.${crypto.randomUUID()}`, status = "simulated", error: string | null = null;
   if (env.SEND_MODE === "live") {
     if (!c.phone) return { ok: false, status: "error", error: "Contact has no phone number (username-only users can't be messaged yet)" };
-    if (!env.WHATSAPP_ACCESS_TOKEN) return { ok: false, status: "error", error: "WHATSAPP_ACCESS_TOKEN not configured" };
+    const token = await tokenFor(env, c.phone_number_id);
+    if (!token) return { ok: false, status: "error", error: "WHATSAPP_ACCESS_TOKEN not configured" };
     try {
       if (file) { // upload to Meta first, then send by media id
         const fd = new FormData();
         fd.append("messaging_product", "whatsapp"); fd.append("type", file.type); fd.append("file", file, safeName(file.name));
-        const up = (await (await fetch(`https://graph.facebook.com/${env.GRAPH_API_VERSION}/${c.phone_number_id}/media`, { method: "POST", headers: { authorization: `Bearer ${env.WHATSAPP_ACCESS_TOKEN}` }, body: fd })).json()) as any;
+        const up = (await (await fetch(`https://graph.facebook.com/${env.GRAPH_API_VERSION}/${c.phone_number_id}/media`, { method: "POST", headers: { authorization: `Bearer ${token}` }, body: fd })).json()) as any;
         if (!up?.id) throw new Error(up?.error?.message ?? "media upload failed");
         payload[payload.type].id = up.id;
       }
       const r = await fetch(`https://graph.facebook.com/${env.GRAPH_API_VERSION}/${c.phone_number_id}/messages`, {
-        method: "POST", headers: { authorization: `Bearer ${env.WHATSAPP_ACCESS_TOKEN}`, "content-type": "application/json" },
+        method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
         body: JSON.stringify({ messaging_product: "whatsapp", recipient_type: "individual", to: c.phone, ...payload }),
         signal: AbortSignal.timeout(15000),
       });

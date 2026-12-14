@@ -1,3 +1,4 @@
+import { scoreOnClose } from "./scoring.js";
 import { Env, json, list } from "./env.js";
 import { User } from "./auth.js";
 import { sendToContact, Outbound, SendResult } from "./send.js";
@@ -386,6 +387,7 @@ export async function respondApi(req: Request, env: Env, user: User, path: strin
       await db.prepare("UPDATE contacts SET closed = 1, close_category = ?, close_note = ? WHERE id = ?").bind(s(d.category, 60), s(d.note, 1000), id).run();
       await activity(env, id, user.email, "closed", { category: d.category ?? null });
       await emit(env, ctx, "conversation.closed", { contact_id: id, category: d.category ?? null });
+      ctx.waitUntil(scoreOnClose(env, id).catch((e) => console.error("scoring", e.message)));
       return json({ ok: true });
     }
     if (sub === "team" && M === "POST") { const d = await b(); return json({ ok: d.team ? await assignTeam(env, id, d.team) : !!(await db.prepare("UPDATE contacts SET team_id = NULL WHERE id = ?").bind(id).run()) }); }

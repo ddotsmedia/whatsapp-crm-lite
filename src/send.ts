@@ -1,3 +1,4 @@
+import { translateOutbound } from "./translate.js";
 import { tokenFor } from "./numbers.js";
 import { Env } from "./env.js";
 import { emit } from "./connectors.js";
@@ -6,7 +7,7 @@ import { sendTelegram } from "./respond.js";
 import { sendSocial } from "./wati.js";
 import { sendWebchat } from "./sleek.js";
 
-export type Outbound = { text: string } | { template_id: number; params?: string[] } | { media: File; caption?: string } | { interactive: string; options: string[]; ids?: string[] } | { form_id: number };
+export type Outbound = { text: string } | { template_id: number; params?: string[] } | { media: File; caption?: string } | { interactive: string; options: string[]; ids?: string[] } | { form_id: number } | { products: string[]; names?: string[]; catalog_id: string; text: string; header?: string };
 export interface SendResult { ok: boolean; status: string; error?: string; id?: number }
 
 // WhatsApp Cloud API limits per media type.
@@ -40,6 +41,8 @@ export async function sendToContact(env: Env, contactId: number, out: Outbound, 
   if (!c) return { ok: false, status: "error", error: "Contact not found" };
   if (c.blocked) return { ok: false, status: "error", error: "Contact is blocked" };
   if (c.opted_out) return { ok: false, status: "error", error: "Contact opted out (replied STOP)" };
+  let original: string | null = null;
+  if ("text" in out && by.userId) { const t = await translateOutbound(env, c, out.text); if (t) { original = out.text; out = { text: t }; } }
   if (c.channel === "telegram") return sendTelegram(env, c, out, by, ctx);
   if (c.channel === "instagram" || c.channel === "messenger") return sendSocial(env, c, out, by, ctx);
   if (c.channel === "webchat") return sendWebchat(env, c, out, by, ctx);
@@ -60,6 +63,13 @@ export async function sendToContact(env: Env, contactId: number, out: Outbound, 
     const kind = MEDIA_TYPES[file.type][0], caption = String(out.caption ?? "").slice(0, 1024);
     body = caption;
     payload = { type: kind, [kind]: { ...(kind !== "audio" && caption ? { caption } : {}), ...(kind === "document" ? { filename: safeName(file.name) } : {}) } };
+  } else if ("products" in out) { // Meta catalog: one product, or a list (customers add to cart in WhatsApp)
+    if (!inWindow(c)) return { ok: false, status: "error", error: "Outside the 24-hour window: use a template" };
+    body = `${out.text}\n🛍️ ${(out.names ?? out.products).join(", ")}`.slice(0, 1024);
+    payload = out.products.length === 1
+      ? { type: "interactive", interactive: { type: "product", body: { text: out.text }, action: { catalog_id: out.catalog_id, product_retailer_id: out.products[0] } } }
+      : { type: "interactive", interactive: { type: "product_list", header: { type: "text", text: out.header || "Our products" }, body: { text: out.text },
+          action: { catalog_id: out.catalog_id, sections: [{ title: "Products", product_items: out.products.slice(0, 30).map((id) => ({ product_retailer_id: id })) }] } } };
   } else if ("interactive" in out) {
     body = String(out.interactive ?? "").trim().slice(0, 1024);
     const opts = (out.options ?? []).map((o) => String(o).trim()).filter(Boolean).slice(0, 10);
@@ -118,6 +128,7 @@ export async function sendToContact(env: Env, contactId: number, out: Outbound, 
     VALUES (?, ?, ?, 'out', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`)
     .bind(c.id, c.phone_number_id, waId, payload.type, body || null, status, error, by.userId ?? null, broadcastId ?? null, new Date().toISOString(),
       file ? payload[payload.type].id ?? null : null, file?.type ?? null, file ? safeName(file.name) : null).first<{ id: number }>();
+  if (original) await db.prepare("UPDATE messages SET translation = ? WHERE id = ?").bind(original, row!.id).run();
   if (status !== "failed") await applyCost(env, row!.id, category, c.phone);
   await db.prepare("UPDATE contacts SET last_message_at = ?, closed = 0 WHERE id = ?").bind(new Date().toISOString(), c.id).run();
   if (status !== "failed") await emit(env, ctx, "message.sent", { contact_id: c.id, message_id: row!.id, type: payload.type, body, by: by.label });

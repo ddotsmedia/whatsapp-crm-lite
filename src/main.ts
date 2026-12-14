@@ -12,10 +12,21 @@ import { ENV, ROOT } from "./nest/env.provider.js";
 import { join } from "node:path";
 import { cfg } from "./advanced/config.js";
 import { recordHttp, render } from "./advanced/metrics.js";
+import { als, cookieSlug, currentSlug, workspaceEnv, wsCookie } from "./workspaces.js";
 
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule, { bodyParser: false, logger: ["error", "warn", "log"] });
-  app.use(helmet({ contentSecurityPolicy: { directives: { "script-src": ["'self'"], "img-src": ["'self'", "data:"], "connect-src": ["'self'", "ws:", "wss:"] } } }));
+  // Workspaces: /w/<slug>/... (public links, API v1) or the wcl_ws cookie (admin panel) pick the workspace database.
+  app.use(async (req: any, res: any, next: any) => {
+    const m = /^\/w\/([a-z0-9-]+)(\/.*)?$/.exec(req.path);
+    if (m && (!m[2] || /^\/admin\/?$/.test(m[2]))) return (await workspaceEnv(m[1])) ? (res.setHeader("set-cookie", wsCookie(m[1])), res.redirect(302, "/admin/")) : res.status(404).end();
+    const slug = m ? m[1] : cookieSlug(req.headers.cookie);
+    const e = slug ? await workspaceEnv(slug) : null;
+    if (m && !e) return res.status(404).end();
+    if (m) req.url = req.url.slice(m[1].length + 3) || "/";
+    e ? als.run(e, next) : next();
+  });
+  app.use(helmet({ contentSecurityPolicy: { directives: { "script-src": ["'self'"], "img-src": ["'self'", "data:", "https:"], "connect-src": ["'self'", "ws:", "wss:"] } } }));
   // Embeddable scripts are loaded by other websites, so they must not be same-origin only.
   app.use(["/widget.js", "/livechat.js"], (_req: any, res: any, next: any) => { res.setHeader("Cross-Origin-Resource-Policy", "cross-origin"); next(); });
 
@@ -31,7 +42,7 @@ async function bootstrap() {
     res.sendFile("home.html", { root: join(ROOT, "public") });
   });
   // Lets the admin panel show public links (forms, widget) on the public domain when it differs.
-  app.use("/public-config.js", (_req: any, res: any) => res.type("js").send(`window.CRM_PUBLIC_URL=${JSON.stringify((process.env.PUBLIC_URL || "").replace(/\/$/, ""))};`));
+  app.use("/public-config.js", (_req: any, res: any) => { const pub = JSON.stringify((process.env.PUBLIC_URL || "").replace(/\/$/, "")), ws = currentSlug(); res.type("js").send(ws ? `window.CRM_PUBLIC_URL=(${pub}||location.origin)+${JSON.stringify("/w/" + ws)};window.CRM_WORKSPACE=${JSON.stringify(ws)};` : `window.CRM_PUBLIC_URL=${pub};`); });
 
   // Behind a reverse proxy (Caddy/nginx), use the real client IP for rate limits. Example: TRUST_PROXY=1
   if (process.env.TRUST_PROXY) app.set("trust proxy", /^\d+$/.test(process.env.TRUST_PROXY) ? Number(process.env.TRUST_PROXY) : process.env.TRUST_PROXY);

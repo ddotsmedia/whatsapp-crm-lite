@@ -7,6 +7,14 @@ import { emit, integrationsApi } from "./connectors.js";
 import { extraApi } from "./extra.js";
 import { autoApi } from "./auto.js";
 import { numbers, numbersApi } from "./numbers.js";
+import { workspacesApi } from "./workspaces.js";
+import { qualifyApi } from "./qualify.js";
+import { analyticsApi } from "./analytics.js";
+import { callingApi } from "./calling.js";
+import { translateApi } from "./translate.js";
+import { scoringApi } from "./scoring.js";
+import { catalogApi } from "./catalog.js";
+import { voiceAgentApi } from "./voiceagent.js";
 import { customFields, sendCsat } from "./engage.js";
 import { growthApi, slaMinutes } from "./growth.js";
 import { reportsApi } from "./reports.js";
@@ -22,7 +30,7 @@ import { kommoApi } from "./kommo.js";
 const CONTACT_FIELDS = ["name", "email", "company", "notes", "stage", "assigned_to", "blocked", "closed", "follow_up_at", "opted_in", "deal_value"] as const;
 
 export async function adminApi(req: Request, env: Env, user: User, path: string[], ctx: ExecutionContext): Promise<Response> {
-  const handled = (await numbersApi(req, env, user, path)) ?? (await kommoApi(req, env, user, path, ctx)) ?? (await sleekApi(req, env, user, path, ctx)) ?? (await whapiApi(req, env, user, path)) ?? (await watiApi(req, env, user, path, ctx)) ?? (await respondApi(req, env, user, path, ctx)) ?? (await round7Api(req, env, user, path, ctx)) ?? (await jobsApi(req, env, user, path, ctx)) ?? (await workApi(req, env, user, path, ctx)) ?? (await reportsApi(req, env, user, path)) ?? (await growthApi(req, env, user, path)) ?? (await autoApi(req, env, user, path, ctx)) ?? (await integrationsApi(req, env, user, path, ctx)) ?? (await extraApi(req, env, user, path, ctx));
+  const handled = (await voiceAgentApi(req, env, user, path)) ?? (await catalogApi(req, env, user, path, ctx)) ?? (await scoringApi(req, env, user, path)) ?? (await translateApi(req, env, user, path)) ?? (await callingApi(req, env, user, path)) ?? (await analyticsApi(req, env, user, path)) ?? (await qualifyApi(req, env, user, path, ctx)) ?? (await workspacesApi(req, env, user, path)) ?? (await numbersApi(req, env, user, path)) ?? (await kommoApi(req, env, user, path, ctx)) ?? (await sleekApi(req, env, user, path, ctx)) ?? (await whapiApi(req, env, user, path)) ?? (await watiApi(req, env, user, path, ctx)) ?? (await respondApi(req, env, user, path, ctx)) ?? (await round7Api(req, env, user, path, ctx)) ?? (await jobsApi(req, env, user, path, ctx)) ?? (await workApi(req, env, user, path, ctx)) ?? (await reportsApi(req, env, user, path)) ?? (await growthApi(req, env, user, path)) ?? (await autoApi(req, env, user, path, ctx)) ?? (await integrationsApi(req, env, user, path, ctx)) ?? (await extraApi(req, env, user, path, ctx));
   if (handled) return handled;
   const db = env.DB, M = req.method, isAdmin = user.role === "admin";
   const [res, idStr, sub, subId] = path;
@@ -74,7 +82,7 @@ export async function adminApi(req: Request, env: Env, user: User, path: string[
     if (!c) return json({ error: "not_found" }, 404);
 
     if (!sub && M === "GET") {
-      const msgs = await db.prepare(`SELECT id, direction, type, body, media_id IS NOT NULL AS has_media, transcript, ocr_text, media_mime, media_filename, status, error, sent_at,
+      const msgs = await db.prepare(`SELECT id, direction, type, body, origin, translation, media_id IS NOT NULL AS has_media, transcript, ocr_text, media_mime, media_filename, status, error, sent_at,
           (SELECT email FROM admin_users u WHERE u.id = sent_by) AS sent_by
         FROM (SELECT * FROM messages WHERE contact_id = ? ORDER BY id DESC LIMIT 200) ORDER BY id`).bind(id).all<any>();
       const tags = await db.prepare("SELECT tag_id FROM contact_tags WHERE contact_id = ?").bind(id).all<any>();

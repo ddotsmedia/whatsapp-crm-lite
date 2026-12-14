@@ -1,3 +1,11 @@
+import { resumeAsk } from "./respond.js";
+import { handleCartOrder } from "./catalog.js";
+import { translateInbound } from "./translate.js";
+import { COEXIST_FIELDS, handleCoexist } from "./coexist.js";
+import { callPermissionReply } from "./calling.js";
+import { qualifyReply } from "./qualify.js";
+import { bus } from "./nest/events.js";
+import { als, otherEnvs } from "./workspaces.js";
 import { allowedIds, allowedWabas } from "./numbers.js";
 import { handleOrderReply } from "./whapi.js";
 import { maybeUnsorted } from "./kommo.js";
@@ -37,6 +45,7 @@ export async function handleWebhook(req: Request, env: Env, ctx?: ExecutionConte
 
   try {
     await persist(env, payload, ctx);
+    if (!(env as any).WORKSPACE) for (const w of await otherEnvs()) await als.run(w, async () => { if (await persist(w, payload, ctx)) bus.emit("inbox", { type: "message" }); });
   } catch (e) {
     console.error("intake persistence failed", (e as Error).message);
     return new Response("Intake unavailable", { status: 503 }); // Meta retries
@@ -55,6 +64,7 @@ export async function persist(env: Env, payload: any, ctx?: ExecutionContext): P
       const v = change?.value;
       const pnid = String(v?.metadata?.phone_number_id ?? "");
       if (change?.field === "message_template_status_update" || (change?.field === "calls" && phones.has(pnid))) { await handleOtherChange(env, change); continue; }
+      if (COEXIST_FIELDS.includes(change?.field) && phones.has(pnid)) { saved += await handleCoexist(env, change.field, v); continue; }
       if (change?.field !== "messages" || !phones.has(pnid)) continue;
       for (const st of Array.isArray(v?.statuses) ? v.statuses.slice(0, 100) : []) await saveStatus(env.DB, pnid, st);
       if (!Array.isArray(v?.messages)) continue;
@@ -128,12 +138,16 @@ async function saveMessage(env: Env, pnid: string, waUser: string, m: any, c: an
     { await emit(env, ctx, "contact.created", { contact_id: contactId }); await maybeUnsorted(env, contactId, ctx); }
   if (await recordCsat(env, contactId, m)) return;
   if (await handleOrderReply(env, contactId, m, body, ctx)) return;
+  ctx?.waitUntil(translateInbound(env, contactId, String(m.id), body).catch((e) => console.error("translate", e.message)));
   ctx?.waitUntil(notifyPush(env, contactId, body).catch((e) => console.error("push", e.message)));
-  if (await handleFormReply(env, contactId, m)) return;
+  if (await handleCartOrder(env, contactId, m, ctx)) bus.emit("inbox", { type: "order" });
+  if ((await handleFormReply(env, contactId, m)) || (await callPermissionReply(env, contactId, m))) return;
+  if (optOut === null && (await resumeAsk(env, contactId, m, body, ctx))) return;
   if (!(await teamRoute(env, contactId, body))) await autoAssign(env, contactId);
   await emit(env, ctx, "message.received", { contact_id: contactId, wa_message_id: m.id, type: m.type, body });
   const msgRow = await db.prepare("SELECT id FROM messages WHERE phone_number_id = ? AND wa_message_id = ?").bind(pnid, m.id).first<{ id: number }>();
   if (await captureJob(env, ctx, pnid, contactId, msgRow?.id ?? null, body, String(m.type ?? "unknown"))) return;
+  if (optOut === null && (await qualifyReply(env, contactId, body, ctx))) return;
   if (optOut !== null || (await handleFlow(env, contactId, m, body, ctx))) return;
   if (!(await keywordReply(env, contactId, body, ctx)) && !(await agentReply(env, contactId, body, ctx))) await maybeAutoReply(env, contactId, ctx);
 }

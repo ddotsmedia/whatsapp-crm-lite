@@ -84,3 +84,24 @@ a.btn { padding: 6px 12px; border: 1px solid var(--line); border-radius: 8px; te
 .auth-tabs button.on{background:var(--card,#fff);color:inherit;box-shadow:0 1px 3px #0002}
 .social-btn.off{opacity:.45;cursor:not-allowed;background:transparent;font:inherit;font-weight:600;width:100%}
 .social-btn.off::after{content:"Not set up";font-size:11px;font-weight:500;border:1px solid #8886;border-radius:6px;padding:1px 6px;margin-left:6px}
+/* Flow builder */
+.fb-wrap{display:grid;grid-template-columns:180px 1fr 280px;gap:12px;align-items:start}
+@media(max-width:900px){.fb-wrap{grid-template-columns:1fr}}
+.fb-chip{padding:8px 10px;margin:6px 0;border:1px solid var(--line);border-radius:8px;background:var(--surface);cursor:grab;user-select:none}
+.fb-canvas{position:relative;display:flex;flex-direction:column;align-items:center;padding:16px 120px 16px 16px;min-height:300px;background:radial-gradient(var(--line) 1px,transparent 1px) 0 0/16px 16px;border-radius:var(--r)}
+.fb-svg{position:absolute;left:0;top:0;pointer-events:none;overflow:visible}
+.fb-node{position:relative;width:min(320px,100%);padding:10px 12px;background:var(--surface);border:1px solid var(--line);border-radius:10px;box-shadow:var(--shadow);cursor:pointer}
+.fb-node.fb-sel{outline:2px solid var(--brand)}.fb-branch{border-left:4px solid var(--accent)}
+.fb-start,.fb-end{text-align:center;font-weight:600;cursor:default}.fb-start{border-color:var(--brand)}
+.fb-idx{position:absolute;left:-28px;top:10px;color:var(--ink2);font-size:12px}
+.fb-yes{font-size:12px;color:var(--accent);margin-top:4px}
+.fb-zone{width:2px;height:28px;background:var(--line);color:transparent;text-align:center;line-height:28px;transition:.15s}
+.fb-zone.fb-over,.fb-canvas:hover .fb-zone{width:160px;background:transparent;border:2px dashed var(--brand2);border-radius:8px;color:var(--brand2)}
+.fb-inspector label{display:block;margin:8px 0}.fb-inspector input,.fb-inspector select,.fb-inspector textarea{width:100%}
+/* Analytics */
+.an-tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:10px;margin:10px 0}
+.an-tile{margin:0}.an-num{font-size:24px;font-weight:700}.an-up{color:var(--good)}.an-down{color:var(--bad)}
+.an-chart{width:100%;height:auto}.an-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:10px}
+@media print{nav,.sidebar,.an-controls,aside{display:none!important}main,#app{margin:0!important;padding:0!important}}
+.an-controls button,.an-controls a{white-space:nowrap}
+.wa-callbar{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:1000;display:flex;gap:8px;align-items:center;padding:10px 14px;background:var(--surface);border:2px solid var(--brand);border-radius:12px;box-shadow:0 6px 24px #0003}

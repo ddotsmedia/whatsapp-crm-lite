@@ -148,8 +148,8 @@ export async function campaignRoi(env: Env, days = 7) {
 }
 
 const STOP = new Set("the a an and or to of in on for is it i you we my me be are was this that with at by from have has not no yes do can will your our please hi hello thanks thank ok okay".split(" "));
-const POS = new Set("thanks thank great good love excellent amazing perfect happy awesome nice helpful fast best".split(" "));
-const NEG = new Set("bad worst late delay delayed refund broken angry terrible poor slow cancel complaint wrong missing disappointed scam useless".split(" "));
+export const POS = new Set("thanks thank great good love excellent amazing perfect happy awesome nice helpful fast best".split(" "));
+export const NEG = new Set("bad worst late delay delayed refund broken angry terrible poor slow cancel complaint wrong missing disappointed scam useless".split(" "));
 const DEFAULT_TOPICS = "pricing:price|cost|discount|offer;delivery:delivery|shipping|ship|track|courier;refund:refund|return|exchange;payment:pay|payment|card|invoice;booking:book|booking|appointment|slot;complaint:complaint|bad|worst|broken|angry";
 
 /** Rule-based conversation mining over inbound text: topic counts, sentiment, top words and most negative contacts. No AI. */

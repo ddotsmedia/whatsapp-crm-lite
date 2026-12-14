@@ -1,3 +1,4 @@
+import { resumeAsk } from "./respond.js";
 import { handleCartOrder } from "./catalog.js";
 import { translateInbound } from "./translate.js";
 import { COEXIST_FIELDS, handleCoexist } from "./coexist.js";
@@ -141,6 +142,7 @@ async function saveMessage(env: Env, pnid: string, waUser: string, m: any, c: an
   ctx?.waitUntil(notifyPush(env, contactId, body).catch((e) => console.error("push", e.message)));
   if (await handleCartOrder(env, contactId, m, ctx)) bus.emit("inbox", { type: "order" });
   if ((await handleFormReply(env, contactId, m)) || (await callPermissionReply(env, contactId, m))) return;
+  if (optOut === null && (await resumeAsk(env, contactId, m, body, ctx))) return;
   if (!(await teamRoute(env, contactId, body))) await autoAssign(env, contactId);
   await emit(env, ctx, "message.received", { contact_id: contactId, wa_message_id: m.id, type: m.type, body });
   const msgRow = await db.prepare("SELECT id FROM messages WHERE phone_number_id = ? AND wa_message_id = ?").bind(pnid, m.id).first<{ id: number }>();

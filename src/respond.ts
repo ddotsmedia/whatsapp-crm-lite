@@ -178,7 +178,7 @@ export async function startRun(env: Env, workflowId: number, contactId: number, 
 }
 function test(cond: any, c: any, data: any, tags: string[]) {
   const f = String(cond?.field ?? ""), v = String(cond?.value ?? "").toLowerCase();
-  const actual = f === "body" ? String(data?.body ?? "") : f === "tag" ? tags.join(",") : String(c[f] ?? "");
+  const actual = f === "body" ? String(data?.body ?? "") : f === "answer" ? String(data?.answer ?? "") : f === "tag" ? tags.join(",") : String(c[f] ?? "");
   const a = actual.toLowerCase();
   switch (cond?.op) {
     case "eq": return a === v;
@@ -217,12 +217,20 @@ export async function runSteps(env: Env, runId: number, ctx?: ExecutionContext) 
         case "branch": { const ok = test(st.if, c, data, tags); note = ok ? "true" : "false"; if (ok && Number.isInteger(st.goto)) next = st.goto; break; }
         case "http": note = await httpStep(env, st, c, data); break;
         case "close": await db.prepare("UPDATE contacts SET closed = 1, close_category = COALESCE(?, close_category) WHERE id = ?").bind(s(st.category, 60), c.id).run(); break;
+        case "ask": { // chatbot question: text or buttons/list; waits for the reply (see resumeAsk)
+          const opts = askOptions(st);
+          const r: SendResult = await sendToContact(env, c.id, opts.length ? { interactive: String(st.text ?? "").replace(/\{\{name\}\}/g, c.name ?? ""), options: opts, ids: opts.map((_, k) => `ask_${i}_${k}`) }
+            : { text: String(st.text ?? "").replace(/\{\{name\}\}/g, c.name ?? "") }, { label: "Chatbot" }, undefined, ctx);
+          note = r.ok ? "asked" : r.error;
+          if (r.ok) { status = "asking"; next = i; resume = new Date(Date.now() + Math.max(1, Number(st.timeout_minutes) || 1440) * 60_000).toISOString(); }
+          break;
+        }
         case "stop": next = steps.length; break;
         default: note = "unknown step";
       }
       log.push({ i, type: st.type, note, at: new Date().toISOString() });
       i = next;
-      if (status === "waiting") break;
+      if (status === "waiting" || status === "asking") break;
     }
   } catch (e) { status = "failed"; log.push({ i, error: (e as Error).message.slice(0, 200) }); }
   finally { depth--; }
@@ -238,12 +246,41 @@ async function httpStep(env: Env, st: Step, c: any, data: unknown) {
     return `HTTP ${r.status}`;
   } catch (e) { return "error: " + (e as Error).message.slice(0, 100); }
 }
+const askOptions = (st: Step) => (Array.isArray(st.options) ? st.options : String(st.options ?? "").split("|")).map((o: unknown) => String(o).trim()).filter(Boolean).slice(0, 10);
+/** Inbound hook: a reply to a chatbot "ask" step. Saves the answer, follows the option's path and continues the run. True = handled. */
+export async function resumeAsk(env: Env, contactId: number, m: any, body: string | null, ctx?: ExecutionContext): Promise<boolean> {
+  const db = env.DB;
+  const run = await db.prepare("SELECT r.*, w.steps_json FROM workflow_runs r JOIN workflows w ON w.id = r.workflow_id WHERE r.contact_id = ? AND r.status = 'asking' ORDER BY r.id DESC LIMIT 1").bind(contactId).first<any>();
+  if (!run) return false;
+  // Skip the message that started this run: the question was sent after it arrived.
+  const ids = await db.prepare("SELECT (SELECT id FROM messages WHERE contact_id = ?1 AND wa_message_id = ?2) AS inb, (SELECT MAX(id) FROM messages WHERE contact_id = ?1 AND direction = 'out') AS out").bind(contactId, String(m?.id ?? "")).first<any>();
+  if (ids?.inb && ids?.out && ids.out > ids.inb) return false;
+  const steps: Step[] = JSON.parse(run.steps_json), st = steps[run.step], opts = st ? askOptions(st) : [];
+  const replyId = String(m?.interactive?.button_reply?.id ?? m?.interactive?.list_reply?.id ?? "");
+  const text = String(body ?? "").trim();
+  let idx = replyId.startsWith(`ask_${run.step}_`) ? Number(replyId.split("_")[2]) : opts.findIndex((o) => o.toLowerCase() === text.toLowerCase());
+  if (idx < 0 && /^\d+$/.test(text) && Number(text) >= 1 && Number(text) <= opts.length) idx = Number(text) - 1;
+  if (opts.length && idx < 0 && st?.retry) { await sendToContact(env, contactId, { interactive: String(st.retry), options: opts, ids: opts.map((_, k) => `ask_${run.step}_${k}`) }, { label: "Chatbot" }, undefined, ctx); return true; }
+  const answer = idx >= 0 ? opts[idx] : text.slice(0, 500);
+  const data = { ...JSON.parse(run.data_json ?? "{}"), answer, [`answer_${run.step}`]: answer };
+  if (st?.save_to) {
+    if (SET_FIELDS.includes(st.save_to)) await db.prepare(`UPDATE contacts SET ${st.save_to} = ? WHERE id = ?`).bind(answer, contactId).run();
+    else if (/^[\w.-]{1,40}$/.test(st.save_to)) await db.prepare("UPDATE contacts SET custom_json = json_set(COALESCE(custom_json, '{}'), ?, ?) WHERE id = ?").bind(`$."${st.save_to}"`, answer, contactId).run();
+  }
+  const go = idx >= 0 && Array.isArray(st?.gotos) && Number.isInteger(st.gotos[idx]) ? st.gotos[idx] : run.step + 1;
+  await db.prepare("UPDATE workflow_runs SET step = ?, status = 'running', data_json = ?, log_json = json_insert(log_json, '$[#]', json(?)) WHERE id = ?")
+    .bind(go, JSON.stringify(data).slice(0, 5000), JSON.stringify({ i: run.step, type: "reply", note: answer }), run.id).run();
+  await runSteps(env, run.id, ctx);
+  return true;
+}
 /** Resumes runs whose wait has passed. Called from the background tick. */
 export async function resumeWorkflows(env: Env, ctx?: ExecutionContext) {
   const due = (await env.DB.prepare("UPDATE workflow_runs SET status = 'running' WHERE id IN (SELECT id FROM workflow_runs WHERE status = 'waiting' AND resume_at <= ? LIMIT 50) RETURNING id")
     .bind(new Date().toISOString()).all<{ id: number }>()).results;
-  for (const r of due) await runSteps(env, r.id, ctx);
-  return due.length;
+  const timedOut = (await env.DB.prepare("UPDATE workflow_runs SET status = 'running', step = step + 1 WHERE id IN (SELECT id FROM workflow_runs WHERE status = 'asking' AND resume_at <= ? LIMIT 50) RETURNING id")
+    .bind(new Date().toISOString()).all<{ id: number }>()).results;
+  for (const r of [...due, ...timedOut]) await runSteps(env, r.id, ctx);
+  return due.length + timedOut.length;
 }
 
 // ---------- 6. Google Sheets + HubSpot sync ----------

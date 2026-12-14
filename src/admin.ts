@@ -15,6 +15,7 @@ import { translateApi } from "./translate.js";
 import { scoringApi } from "./scoring.js";
 import { catalogApi } from "./catalog.js";
 import { voiceAgentApi } from "./voiceagent.js";
+import { accountApi } from "./account.js";
 import { customFields, sendCsat } from "./engage.js";
 import { growthApi, slaMinutes } from "./growth.js";
 import { reportsApi } from "./reports.js";
@@ -30,7 +31,7 @@ import { kommoApi } from "./kommo.js";
 const CONTACT_FIELDS = ["name", "email", "company", "notes", "stage", "assigned_to", "blocked", "closed", "follow_up_at", "opted_in", "deal_value"] as const;
 
 export async function adminApi(req: Request, env: Env, user: User, path: string[], ctx: ExecutionContext): Promise<Response> {
-  const handled = (await voiceAgentApi(req, env, user, path)) ?? (await catalogApi(req, env, user, path, ctx)) ?? (await scoringApi(req, env, user, path)) ?? (await translateApi(req, env, user, path)) ?? (await callingApi(req, env, user, path)) ?? (await analyticsApi(req, env, user, path)) ?? (await qualifyApi(req, env, user, path, ctx)) ?? (await workspacesApi(req, env, user, path)) ?? (await numbersApi(req, env, user, path)) ?? (await kommoApi(req, env, user, path, ctx)) ?? (await sleekApi(req, env, user, path, ctx)) ?? (await whapiApi(req, env, user, path)) ?? (await watiApi(req, env, user, path, ctx)) ?? (await respondApi(req, env, user, path, ctx)) ?? (await round7Api(req, env, user, path, ctx)) ?? (await jobsApi(req, env, user, path, ctx)) ?? (await workApi(req, env, user, path, ctx)) ?? (await reportsApi(req, env, user, path)) ?? (await growthApi(req, env, user, path)) ?? (await autoApi(req, env, user, path, ctx)) ?? (await integrationsApi(req, env, user, path, ctx)) ?? (await extraApi(req, env, user, path, ctx));
+  const handled = (await accountApi(req, env, user, path)) ?? (await voiceAgentApi(req, env, user, path)) ?? (await catalogApi(req, env, user, path, ctx)) ?? (await scoringApi(req, env, user, path)) ?? (await translateApi(req, env, user, path)) ?? (await callingApi(req, env, user, path)) ?? (await analyticsApi(req, env, user, path)) ?? (await qualifyApi(req, env, user, path, ctx)) ?? (await workspacesApi(req, env, user, path)) ?? (await numbersApi(req, env, user, path)) ?? (await kommoApi(req, env, user, path, ctx)) ?? (await sleekApi(req, env, user, path, ctx)) ?? (await whapiApi(req, env, user, path)) ?? (await watiApi(req, env, user, path, ctx)) ?? (await respondApi(req, env, user, path, ctx)) ?? (await round7Api(req, env, user, path, ctx)) ?? (await jobsApi(req, env, user, path, ctx)) ?? (await workApi(req, env, user, path, ctx)) ?? (await reportsApi(req, env, user, path)) ?? (await growthApi(req, env, user, path)) ?? (await autoApi(req, env, user, path, ctx)) ?? (await integrationsApi(req, env, user, path, ctx)) ?? (await extraApi(req, env, user, path, ctx));
   if (handled) return handled;
   const db = env.DB, M = req.method, isAdmin = user.role === "admin";
   const [res, idStr, sub, subId] = path;
@@ -39,7 +40,7 @@ export async function adminApi(req: Request, env: Env, user: User, path: string[
   const stages = list(env.STAGES || "new,qualified,customer,lost");
 
   if (res === "me" && M === "GET") {
-    const users = await db.prepare("SELECT id, email, role, disabled, pending FROM admin_users ORDER BY pending DESC, email").all();
+    const users = await db.prepare("SELECT id, email, role, disabled, pending FROM admin_users WHERE expires_at IS NULL OR expires_at > datetime('now') ORDER BY pending DESC, email").all();
     const tags = await db.prepare("SELECT id, name, color FROM tags ORDER BY name").all();
     return json({ ...user, stages, users: users.results, tags: tags.results, numbers: (await numbers(env)).map(({ id, label }) => ({ id, label })), custom_fields: await customFields(env), sla_minutes: await slaMinutes(env) });
   }

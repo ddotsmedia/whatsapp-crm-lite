@@ -59,3 +59,18 @@ function waOnEvent(e) {
   else if (e.type === "ended") { if (e.id === waCallId) { waCleanup(); toast("Call ended"); } else if (!waPc) $("#waCallBar")?.remove(); }
 }
 (function waHook() { if (typeof sock !== "undefined" && sock) { sock.on("call", waOnEvent); api("wacall/active").then((r) => (r.body || []).filter((c) => c.status === "ringing").forEach((c) => waRing({ id: c.id, contact_id: c.contact_id, from: c.name || c.phone }))); } else setTimeout(waHook, 1000); })();
+
+// AI voice agent settings.
+PAGES.splice(PAGES.findIndex((p) => p[0] === "settings"), 0, ["voiceAgent", "🤖", "AI voice agent", true]);
+async function voiceAgent() {
+  const s = (await api("voice-agent")).body || {};
+  const save = async (b) => { const r = await send("voice-agent", b, "PUT"); r.ok ? toast("Saved") : alertErr(r); };
+  app.replaceChildren(el("h1", {}, "AI voice agent"),
+    s.available ? null : el("p", { class: "err" }, "Off: set VOICE_AGENT_ENABLED=1 and an OpenAI AI_API_KEY (plus CALLING_ENABLED=1 and SEND_MODE=live for real calls)."),
+    el("p", { class: "muted" }, "Answers WhatsApp calls with a realtime AI voice that uses your knowledge base. The transcript is saved as a note on the contact, and it creates a call-back task when the caller needs a person."),
+    el("div", { class: "card" },
+      el("label", {}, "When to answer ", el("select", { onchange: (e) => save({ mode: e.target.value }) }, opt("off", "Off", s.mode), opt("always", "Every call", s.mode), opt("unanswered", "Only if no one answers", s.mode))),
+      el("label", {}, " after ", el("input", { type: "number", min: 5, max: 120, value: s.delay, style: "width:70px", onchange: (e) => save({ delay: e.target.value }) }), " seconds"),
+      el("p", {}, el("label", {}, "Voice ", el("select", { onchange: (e) => save({ voice: e.target.value }) }, ["marin", "cedar", "alloy", "ash", "ballad", "coral", "echo", "sage", "shimmer", "verse"].map((v) => opt(v, v, s.voice))))),
+      el("label", {}, "Instructions", el("textarea", { style: "width:100%;min-height:120px", onchange: (e) => save({ prompt: e.target.value }) }, s.prompt))));
+}

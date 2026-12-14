@@ -2,6 +2,7 @@ import { Env, json } from "./env.js";
 import { User } from "./auth.js";
 import { tokenFor } from "./numbers.js";
 import { bus } from "./nest/events.js";
+import { maybeVoiceAgent } from "./voiceagent.js";
 
 /**
  * WhatsApp Calling API with a browser softphone. Meta sends call events on the "calls" webhook field; the
@@ -15,7 +16,7 @@ const live = (env: Env) => env.SEND_MODE === "live";
 const sdpOk = (s: unknown) => typeof s === "string" && s.startsWith("v=0") && s.length < 20000;
 const push = (e: Record<string, unknown>) => bus.emit("call", e);
 
-async function graph(env: Env, pnid: string, body: Record<string, unknown>) {
+export async function graph(env: Env, pnid: string, body: Record<string, unknown>) {
   const token = await tokenFor(env, pnid);
   if (!token) return { ok: false, error: "WHATSAPP_ACCESS_TOKEN not configured" } as const;
   const r = await fetch(`https://graph.facebook.com/${env.GRAPH_API_VERSION}/${pnid}/calls`, {
@@ -38,6 +39,7 @@ export async function handleCallEvent(env: Env, pnid: string, call: any) {
   if (ev === "connect" && call.session?.sdp_type === "offer" && sdpOk(call.session.sdp)) { // customer is calling us
     await db.prepare("UPDATE calls SET status = 'ringing', sdp_offer = ? WHERE id = ?").bind(call.session.sdp, row.id).run();
     push({ type: "incoming", id: row.id, contact_id: row.contact_id, from: peer });
+    await maybeVoiceAgent(env, row.id);
   } else if (ev === "connect" && call.session?.sdp_type === "answer" && sdpOk(call.session.sdp)) { // customer picked up our call
     await db.prepare("UPDATE calls SET status = 'in_progress', sdp_answer = ?, answered_at = datetime('now') WHERE id = ?").bind(call.session.sdp, row.id).run();
     push({ type: "answered", id: row.id, sdp: call.session.sdp });

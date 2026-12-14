@@ -1,3 +1,4 @@
+import { qualifyReply } from "./qualify.js";
 import { bus } from "./nest/events.js";
 import { als, otherEnvs } from "./workspaces.js";
 import { allowedIds, allowedWabas } from "./numbers.js";
@@ -137,6 +138,7 @@ async function saveMessage(env: Env, pnid: string, waUser: string, m: any, c: an
   await emit(env, ctx, "message.received", { contact_id: contactId, wa_message_id: m.id, type: m.type, body });
   const msgRow = await db.prepare("SELECT id FROM messages WHERE phone_number_id = ? AND wa_message_id = ?").bind(pnid, m.id).first<{ id: number }>();
   if (await captureJob(env, ctx, pnid, contactId, msgRow?.id ?? null, body, String(m.type ?? "unknown"))) return;
+  if (optOut === null && (await qualifyReply(env, contactId, body, ctx))) return;
   if (optOut !== null || (await handleFlow(env, contactId, m, body, ctx))) return;
   if (!(await keywordReply(env, contactId, body, ctx)) && !(await agentReply(env, contactId, body, ctx))) await maybeAutoReply(env, contactId, ctx);
 }

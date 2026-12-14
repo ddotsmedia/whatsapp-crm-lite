@@ -78,7 +78,7 @@ export async function adminApi(req: Request, env: Env, user: User, path: string[
     if (!c) return json({ error: "not_found" }, 404);
 
     if (!sub && M === "GET") {
-      const msgs = await db.prepare(`SELECT id, direction, type, body, media_id IS NOT NULL AS has_media, transcript, ocr_text, media_mime, media_filename, status, error, sent_at,
+      const msgs = await db.prepare(`SELECT id, direction, type, body, origin, media_id IS NOT NULL AS has_media, transcript, ocr_text, media_mime, media_filename, status, error, sent_at,
           (SELECT email FROM admin_users u WHERE u.id = sent_by) AS sent_by
         FROM (SELECT * FROM messages WHERE contact_id = ? ORDER BY id DESC LIMIT 200) ORDER BY id`).bind(id).all<any>();
       const tags = await db.prepare("SELECT tag_id FROM contact_tags WHERE contact_id = ?").bind(id).all<any>();

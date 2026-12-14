@@ -1,3 +1,4 @@
+import { COEXIST_FIELDS, handleCoexist } from "./coexist.js";
 import { callPermissionReply } from "./calling.js";
 import { qualifyReply } from "./qualify.js";
 import { bus } from "./nest/events.js";
@@ -60,6 +61,7 @@ export async function persist(env: Env, payload: any, ctx?: ExecutionContext): P
       const v = change?.value;
       const pnid = String(v?.metadata?.phone_number_id ?? "");
       if (change?.field === "message_template_status_update" || (change?.field === "calls" && phones.has(pnid))) { await handleOtherChange(env, change); continue; }
+      if (COEXIST_FIELDS.includes(change?.field) && phones.has(pnid)) { saved += await handleCoexist(env, change.field, v); continue; }
       if (change?.field !== "messages" || !phones.has(pnid)) continue;
       for (const st of Array.isArray(v?.statuses) ? v.statuses.slice(0, 100) : []) await saveStatus(env.DB, pnid, st);
       if (!Array.isArray(v?.messages)) continue;

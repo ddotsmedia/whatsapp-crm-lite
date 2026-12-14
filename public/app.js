@@ -147,6 +147,7 @@ async function openContact(id) {
   const msgs = el("div", { class: "msgs" }, items.map((m) => m.note ? el("div", { class: "bubble note" }, el("b", {}, "Internal note · " + m.user_email.split("@")[0]), el("div", {}, m.body), el("small", {}, when(m.sent_at))) : el("div", { class: "bubble " + m.direction },
     m.has_media ? (/^image\//.test(m.media_mime) ? el("img", { class: "att", src: `/api/messages/${m.id}/media`, alt: "image" }) : el("a", { href: `/api/messages/${m.id}/media`, target: "_blank", rel: "noopener" }, "📎 " + (m.media_filename || m.media_mime))) : null,
     !m.has_media && m.media_filename ? el("div", {}, "📎 " + m.media_filename) : null,
+    m.origin ? el("div", { class: "muted", style: "font-size:11px" }, m.origin === "phone" ? "📱 Sent from the WhatsApp Business app" : "🕘 Imported history") : null,
     m.transcript ? el("div", { class: "muted" }, "🎙 " + m.transcript) : null,
     m.ocr_text ? el("div", { class: "muted" }, "🔎 " + m.ocr_text) : null,
     m.body ? el("div", {}, m.body) : !m.has_media && !m.media_filename ? el("em", { class: "muted" }, `[${m.type}]`) : null,

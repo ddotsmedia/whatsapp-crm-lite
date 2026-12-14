@@ -1,3 +1,4 @@
+import { translateInbound } from "./translate.js";
 import { COEXIST_FIELDS, handleCoexist } from "./coexist.js";
 import { callPermissionReply } from "./calling.js";
 import { qualifyReply } from "./qualify.js";
@@ -135,6 +136,7 @@ async function saveMessage(env: Env, pnid: string, waUser: string, m: any, c: an
     { await emit(env, ctx, "contact.created", { contact_id: contactId }); await maybeUnsorted(env, contactId, ctx); }
   if (await recordCsat(env, contactId, m)) return;
   if (await handleOrderReply(env, contactId, m, body, ctx)) return;
+  ctx?.waitUntil(translateInbound(env, contactId, String(m.id), body).catch((e) => console.error("translate", e.message)));
   ctx?.waitUntil(notifyPush(env, contactId, body).catch((e) => console.error("push", e.message)));
   if ((await handleFormReply(env, contactId, m)) || (await callPermissionReply(env, contactId, m))) return;
   if (!(await teamRoute(env, contactId, body))) await autoAssign(env, contactId);

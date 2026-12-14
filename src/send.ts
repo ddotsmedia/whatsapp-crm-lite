@@ -1,3 +1,4 @@
+import { translateOutbound } from "./translate.js";
 import { tokenFor } from "./numbers.js";
 import { Env } from "./env.js";
 import { emit } from "./connectors.js";
@@ -40,6 +41,8 @@ export async function sendToContact(env: Env, contactId: number, out: Outbound, 
   if (!c) return { ok: false, status: "error", error: "Contact not found" };
   if (c.blocked) return { ok: false, status: "error", error: "Contact is blocked" };
   if (c.opted_out) return { ok: false, status: "error", error: "Contact opted out (replied STOP)" };
+  let original: string | null = null;
+  if ("text" in out && by.userId) { const t = await translateOutbound(env, c, out.text); if (t) { original = out.text; out = { text: t }; } }
   if (c.channel === "telegram") return sendTelegram(env, c, out, by, ctx);
   if (c.channel === "instagram" || c.channel === "messenger") return sendSocial(env, c, out, by, ctx);
   if (c.channel === "webchat") return sendWebchat(env, c, out, by, ctx);
@@ -118,6 +121,7 @@ export async function sendToContact(env: Env, contactId: number, out: Outbound, 
     VALUES (?, ?, ?, 'out', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`)
     .bind(c.id, c.phone_number_id, waId, payload.type, body || null, status, error, by.userId ?? null, broadcastId ?? null, new Date().toISOString(),
       file ? payload[payload.type].id ?? null : null, file?.type ?? null, file ? safeName(file.name) : null).first<{ id: number }>();
+  if (original) await db.prepare("UPDATE messages SET translation = ? WHERE id = ?").bind(original, row!.id).run();
   if (status !== "failed") await applyCost(env, row!.id, category, c.phone);
   await db.prepare("UPDATE contacts SET last_message_at = ?, closed = 0 WHERE id = ?").bind(new Date().toISOString(), c.id).run();
   if (status !== "failed") await emit(env, ctx, "message.sent", { contact_id: c.id, message_id: row!.id, type: payload.type, body, by: by.label });

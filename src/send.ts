@@ -7,7 +7,7 @@ import { sendTelegram } from "./respond.js";
 import { sendSocial } from "./wati.js";
 import { sendWebchat } from "./sleek.js";
 
-export type Outbound = { text: string } | { template_id: number; params?: string[] } | { media: File; caption?: string } | { interactive: string; options: string[]; ids?: string[] } | { form_id: number };
+export type Outbound = { text: string } | { template_id: number; params?: string[] } | { media: File; caption?: string } | { interactive: string; options: string[]; ids?: string[] } | { form_id: number } | { products: string[]; names?: string[]; catalog_id: string; text: string; header?: string };
 export interface SendResult { ok: boolean; status: string; error?: string; id?: number }
 
 // WhatsApp Cloud API limits per media type.
@@ -63,6 +63,13 @@ export async function sendToContact(env: Env, contactId: number, out: Outbound, 
     const kind = MEDIA_TYPES[file.type][0], caption = String(out.caption ?? "").slice(0, 1024);
     body = caption;
     payload = { type: kind, [kind]: { ...(kind !== "audio" && caption ? { caption } : {}), ...(kind === "document" ? { filename: safeName(file.name) } : {}) } };
+  } else if ("products" in out) { // Meta catalog: one product, or a list (customers add to cart in WhatsApp)
+    if (!inWindow(c)) return { ok: false, status: "error", error: "Outside the 24-hour window: use a template" };
+    body = `${out.text}\n🛍️ ${(out.names ?? out.products).join(", ")}`.slice(0, 1024);
+    payload = out.products.length === 1
+      ? { type: "interactive", interactive: { type: "product", body: { text: out.text }, action: { catalog_id: out.catalog_id, product_retailer_id: out.products[0] } } }
+      : { type: "interactive", interactive: { type: "product_list", header: { type: "text", text: out.header || "Our products" }, body: { text: out.text },
+          action: { catalog_id: out.catalog_id, sections: [{ title: "Products", product_items: out.products.slice(0, 30).map((id) => ({ product_retailer_id: id })) }] } } };
   } else if ("interactive" in out) {
     body = String(out.interactive ?? "").trim().slice(0, 1024);
     const opts = (out.options ?? []).map((o) => String(o).trim()).filter(Boolean).slice(0, 10);

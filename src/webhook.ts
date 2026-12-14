@@ -1,3 +1,4 @@
+import { handleCartOrder } from "./catalog.js";
 import { translateInbound } from "./translate.js";
 import { COEXIST_FIELDS, handleCoexist } from "./coexist.js";
 import { callPermissionReply } from "./calling.js";
@@ -138,6 +139,7 @@ async function saveMessage(env: Env, pnid: string, waUser: string, m: any, c: an
   if (await handleOrderReply(env, contactId, m, body, ctx)) return;
   ctx?.waitUntil(translateInbound(env, contactId, String(m.id), body).catch((e) => console.error("translate", e.message)));
   ctx?.waitUntil(notifyPush(env, contactId, body).catch((e) => console.error("push", e.message)));
+  if (await handleCartOrder(env, contactId, m, ctx)) bus.emit("inbox", { type: "order" });
   if ((await handleFormReply(env, contactId, m)) || (await callPermissionReply(env, contactId, m))) return;
   if (!(await teamRoute(env, contactId, body))) await autoAssign(env, contactId);
   await emit(env, ctx, "message.received", { contact_id: contactId, wa_message_id: m.id, type: m.type, body });

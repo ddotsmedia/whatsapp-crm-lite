@@ -26,7 +26,7 @@ async function bootstrap() {
     if (m) req.url = req.url.slice(m[1].length + 3) || "/";
     e ? als.run(e, next) : next();
   });
-  app.use(helmet({ contentSecurityPolicy: { directives: { "script-src": ["'self'"], "img-src": ["'self'", "data:"], "connect-src": ["'self'", "ws:", "wss:"] } } }));
+  app.use(helmet({ contentSecurityPolicy: { directives: { "script-src": ["'self'"], "img-src": ["'self'", "data:", "https:"], "connect-src": ["'self'", "ws:", "wss:"] } } }));
   // Embeddable scripts are loaded by other websites, so they must not be same-origin only.
   app.use(["/widget.js", "/livechat.js"], (_req: any, res: any, next: any) => { res.setHeader("Cross-Origin-Resource-Policy", "cross-origin"); next(); });
 

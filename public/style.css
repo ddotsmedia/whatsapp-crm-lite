@@ -98,3 +98,9 @@ a.btn { padding: 6px 12px; border: 1px solid var(--line); border-radius: 8px; te
 .fb-zone{width:2px;height:28px;background:var(--line);color:transparent;text-align:center;line-height:28px;transition:.15s}
 .fb-zone.fb-over,.fb-canvas:hover .fb-zone{width:160px;background:transparent;border:2px dashed var(--brand2);border-radius:8px;color:var(--brand2)}
 .fb-inspector label{display:block;margin:8px 0}.fb-inspector input,.fb-inspector select,.fb-inspector textarea{width:100%}
+/* Analytics */
+.an-tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:10px;margin:10px 0}
+.an-tile{margin:0}.an-num{font-size:24px;font-weight:700}.an-up{color:var(--good)}.an-down{color:var(--bad)}
+.an-chart{width:100%;height:auto}.an-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:10px}
+@media print{nav,.sidebar,.an-controls,aside{display:none!important}main,#app{margin:0!important;padding:0!important}}
+.an-controls button,.an-controls a{white-space:nowrap}

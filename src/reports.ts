@@ -1,5 +1,6 @@
 import { Env, json, list } from "./env.js";
 import { User } from "./auth.js";
+import { closeBlocked } from "./productivity.js";
 
 export async function reportsApi(req: Request, env: Env, user: User, path: string[]): Promise<Response | null> {
   const db = env.DB, [res, sub] = path;
@@ -26,6 +27,7 @@ export async function reportsApi(req: Request, env: Env, user: User, path: strin
     const b = ((await req.json().catch(() => ({}))) ?? {}) as Record<string, any>;
     const ids: number[] = (Array.isArray(b.ids) ? b.ids : []).map(Number).filter(Boolean).slice(0, 500);
     if (!ids.length) return json({ error: "No contacts selected" }, 400);
+    if (b.action === "close") for (const id of ids) { const why = await closeBlocked(env, id); if (why) return json({ error: `Contact ${id}: ${why}. Nothing was closed.` }, 422); }
     const ph = ids.map(() => "?").join(",");
     const stmts: D1PreparedStatement[] = [];
     if (b.action === "tag" && String(b.value ?? "").trim()) {

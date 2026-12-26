@@ -23,7 +23,8 @@ async function myAccount() {
       el("select", { name: "hours" }, [[1, "1 hour"], [4, "4 hours"], [24, "1 day"], [72, "3 days"], [168, "7 days"]].map(([v, l]) => opt(String(v), l, "24"))),
       el("button", { class: "primary" }, "Create temporary login")),
     linkBox, el("div", { id: "tempList" })) : null;
-  app.replaceChildren(el("h1", {}, "Account & access"), pw, temp);
+  app.replaceChildren(el("h1", {}, "Account & access"), pw, el("div", { class: "card", id: "twofa" }), temp);
+  twoFactor();
   if (isAdmin) myAccountList(temps);
 }
 async function myAccountList(rows) {
@@ -34,4 +35,20 @@ async function myAccountList(rows) {
       el("td", {}, (t.expires_at || "").slice(0, 16)), el("td", {}, t.status), el("td", {}, t.used_at ? `${t.used_at.slice(0, 16)}${t.used_ip ? " · " + t.used_ip : ""}` : "—"),
       el("td", {}, ["unused", "in use"].includes(t.status) ? el("button", { class: "danger", onclick: async () => { const r = await send(`temp-logins/${t.id}`, null, "DELETE"); r.ok ? (toast("Revoked"), myAccountList()) : alertErr(r); } }, "Revoke") : null))))
     : el("p", { class: "muted" }, "No temporary logins yet."));
+}
+/** Two-factor login: scan a QR code, confirm with a code, save the recovery codes. */
+async function twoFactor() {
+  const st = (await api("account/2fa")).body, box = $("#twofa"); if (!box) return;
+  const code = (label, fn) => el("form", { class: "row", onsubmit: async (e) => { e.preventDefault(); const r = await send(`account/2fa/${fn}`, { code: new FormData(e.target).get("code") }); r.ok ? done(fn, r.body) : alertErr(r); } },
+    el("input", { name: "code", placeholder: "6-digit code", required: true, autocomplete: "one-time-code", maxlength: 12, style: "width:160px" }), el("button", { class: "primary" }, label));
+  const done = (fn, b) => {
+    if (fn === "disable") { toast("Two-factor login is off"); return twoFactor(); }
+    box.replaceChildren(el("h3", {}, "✅ Two-factor login is on"), el("p", {}, "Save these recovery codes now. They are shown only once, and each works once if you lose your phone."),
+      el("pre", {}, b.recovery_codes.join("\n")), el("button", { onclick: () => navigator.clipboard?.writeText(b.recovery_codes.join("\n")).then(() => toast("Copied")) }, "Copy codes"), " ", el("button", { class: "primary", onclick: twoFactor }, "I saved them"));
+  };
+  if (st.enabled) return box.replaceChildren(el("h3", {}, "Two-factor login: on"), el("p", { class: "muted" }, `${st.recovery_left} recovery codes left. To turn it off, enter a current code from your app or a recovery code.`), code("Turn off", "disable"));
+  box.replaceChildren(el("h3", {}, "Two-factor login: off"), el("p", { class: "muted" }, "Adds a code from your phone to every sign-in, so a stolen password isn't enough. Works with Google Authenticator, Microsoft Authenticator and similar apps."),
+    el("button", { class: "primary", onclick: async () => { const r = await send("account/2fa/setup"); if (!r.ok) return alertErr(r);
+      box.replaceChildren(el("h3", {}, "Set up two-factor login"), el("p", {}, "1. Scan this with your authenticator app."), el("img", { src: r.body.qr, alt: "QR code for your authenticator app", width: 200, height: 200 }),
+        el("p", { class: "muted" }, "Can't scan? Type this key: ", el("code", {}, r.body.secret.match(/.{4}/g).join(" "))), el("p", {}, "2. Enter the code it shows."), code("Turn on", "enable")); } }, "Set up"));
 }

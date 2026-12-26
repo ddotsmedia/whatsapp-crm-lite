@@ -71,6 +71,7 @@ export async function persist(env: Env, payload: any, ctx?: ExecutionContext): P
       const contacts: any[] = Array.isArray(v.contacts) ? v.contacts : [];
       for (const m of v.messages.slice(0, 100)) {
         if (typeof m?.id !== "string" || m.group_id) continue;
+        if (await identityChange(env.DB, pnid, m)) { saved++; continue; }
         const senderKey = str(m.from_user_id) ?? str(m.from);
         if (!senderKey) continue;
         const c = contacts.find((x) => x?.user_id === m.from_user_id || (m.from && x?.wa_id === m.from)) ?? {};
@@ -84,6 +85,22 @@ export async function persist(env: Env, payload: any, ctx?: ExecutionContext): P
 
 const str = (x: unknown) => (typeof x === "string" && x ? x.slice(0, 200) : undefined);
 
+/** The customer got a new number or user ID: move their contact to the new identity so the chat history stays together. */
+async function identityChange(db: D1Database, pnid: string, m: any): Promise<boolean> {
+  const s = m?.system, now = str(s?.user_id), old = str(s?.previous_user_id);
+  if (m?.type !== "system" || !["user_changed_number", "user_changed_user_id"].includes(s?.type) || !now) return false;
+  const phone = s.type === "user_changed_number" ? str(s.wa_id) ?? null : null;
+  await db.prepare(`UPDATE contacts SET wa_user_id = ?2, phone = COALESCE(?4, phone) WHERE id = (SELECT id FROM contacts WHERE phone_number_id = ?1 AND wa_user_id IN (?3, ?5) ORDER BY wa_user_id = ?3 DESC LIMIT 1)
+    AND NOT EXISTS (SELECT 1 FROM contacts x WHERE x.phone_number_id = ?1 AND x.wa_user_id = ?2)`).bind(pnid, now, old ?? "", phone, str(m.from) ?? "").run();
+  await db.prepare("UPDATE settings SET key = ? WHERE key = ? AND NOT EXISTS (SELECT 1 FROM settings WHERE key = ?)").bind(`alias:${pnid}:${now}`, `alias:${pnid}:${old ?? ""}`, `alias:${pnid}:${now}`).run();
+  return true;
+}
+/** The number a customer shared with the "Share phone number" button (not a contact card about someone else). */
+const sharedPhone = (m: any) => {
+  const c = m?.type === "contacts" && Array.isArray(m.contacts) ? m.contacts.find((x: any) => x?.origin === "contact_request") : null;
+  return String(c?.phones?.[0]?.wa_id ?? c?.phones?.[0]?.phone ?? "").replace(/\D/g, "").slice(0, 20) || null;
+};
+
 const RANK: Record<string, number> = { simulated: 0, sent: 1, delivered: 2, read: 3, failed: 4 };
 /** Applies delivery receipts to our outbound messages; never downgrades (read stays read). */
 async function saveStatus(db: D1Database, pnid: string, st: any) {
@@ -94,13 +111,14 @@ async function saveStatus(db: D1Database, pnid: string, st: any) {
     AND (CASE status WHEN 'sent' THEN 1 WHEN 'delivered' THEN 2 WHEN 'read' THEN 3 WHEN 'failed' THEN 4 ELSE 0 END) < ?5`).bind(pnid, st.id, status, err, RANK[status]).run();
   // Meta reports the billed category on status updates; keep it for the cost report.
   if (typeof st.pricing?.category === "string") await db.prepare("UPDATE messages SET category = ? WHERE phone_number_id = ? AND wa_message_id = ? AND direction = 'out'").bind(st.pricing.category.slice(0, 20), pnid, st.id).run();
+  if (st.pricing?.billable === false) await db.prepare("UPDATE messages SET cost = 0 WHERE phone_number_id = ? AND wa_message_id = ? AND direction = 'out'").bind(pnid, st.id).run(); // e.g. started from an ad
 }
 
 async function saveMessage(env: Env, pnid: string, waUser: string, m: any, c: any, ctx?: ExecutionContext) {
   const db = env.DB;
   const media = m[m.type] && typeof m[m.type] === "object" ? m[m.type] : {};
   const text = m.type === "text" ? m.text?.body : m.type === "button" ? m.button?.text : m.type === "interactive"
-    ? (m.interactive?.button_reply?.title ?? m.interactive?.list_reply?.title) : media.caption;
+    ? (m.interactive?.button_reply?.title ?? m.interactive?.list_reply?.title) : sharedPhone(m) ? `Shared their phone number: +${sharedPhone(m)}` : media.caption;
   const body: string | null = typeof text === "string" && text ? text.slice(0, 8000) : null;
   const sentAt = /^\d+$/.test(m.timestamp ?? "") ? new Date(Number(m.timestamp) * 1000).toISOString() : new Date().toISOString();
   const phone = str(m.from) ?? str(c.wa_id) ?? null;
@@ -133,6 +151,7 @@ async function saveMessage(env: Env, pnid: string, waUser: string, m: any, c: an
   const inserted = res[stmts.length - 2].meta.changes > 0;
   const contactId = (res[stmts.length - 1].results[0] as any)?.id;
   if (!inserted || !contactId) return; // duplicate delivery
+  if (sharedPhone(m)) await db.prepare("UPDATE contacts SET phone = ? WHERE id = ? AND phone IS NULL").bind(sharedPhone(m), contactId).run();
   if (m.referral) await recordReferral(env, contactId, m);
   if (!alias && res[1].meta.changes && !(await db.prepare("SELECT 1 FROM messages WHERE contact_id = ? AND direction = 'in' LIMIT 1 OFFSET 1").bind(contactId).first()))
     { await emit(env, ctx, "contact.created", { contact_id: contactId }); await maybeUnsorted(env, contactId, ctx); }

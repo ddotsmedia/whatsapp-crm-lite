@@ -1,5 +1,6 @@
 import { Env, json } from "./env.js";
 import { User, startSession } from "./auth.js";
+import { twoFactorApi } from "./totp.js";
 import { hashPassword, randomToken, sha256, verifyPassword } from "./crypto.js";
 import { currentSlug, wsCookie } from "./workspaces.js";
 
@@ -24,6 +25,7 @@ export async function accountApi(req: Request, env: Env, user: User, path: strin
     await audit(env, user.email, "password.changed", {});
     return json({ ok: true });
   }
+  if (res === "account" && idStr === "2fa") return twoFactorApi(req, env, user, path[2], await sha256(sessionToken(req)));
   if (res !== "temp-logins") return null;
   if (user.role !== "admin") return json({ error: "admin only" }, 403);
   if (M === "GET") return json((await db.prepare(`SELECT t.id, t.label, u.email, u.role, t.expires_at, t.created_by, t.created_at, t.used_at, t.used_ip, t.revoked_at,

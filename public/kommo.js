@@ -15,7 +15,7 @@ async function deals() {
   const move = async (d, stage) => {
     let loss_reason;
     if (stage.kind === "lost") { loss_reason = prompt(`Loss reason:\n${reasons.map((r) => r.name).join("\n")}`, reasons[0]?.name || ""); if (loss_reason === null) return deals(); }
-    const r = await send(`deals/${d.id}`, { stage_id: stage.id, loss_reason }, "PATCH"); r.ok ? deals() : alertErr(r);
+    const r = await send(`deals/${d.id}`, { stage_id: stage.id, loss_reason }, "PATCH"); if (!r.ok) alertErr(r); deals();
   };
   const card = (d) => el("div", { class: "card", style: `margin:.4rem 0;${d.rotting ? "border-left:4px solid #e67e22" : ""}` },
     el("b", {}, d.title), el("div", { class: "muted" }, `${d.name || d.phone} · ${kmoney(d.value)}${d.assignee ? " · " + d.assignee.split("@")[0] : ""}`),

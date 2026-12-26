@@ -1,3 +1,4 @@
+import { closeBlocked } from "./productivity.js";
 import { scoreOnClose } from "./scoring.js";
 import { Env, json, list } from "./env.js";
 import { User } from "./auth.js";
@@ -421,6 +422,7 @@ export async function respondApi(req: Request, env: Env, user: User, path: strin
   if (res === "contacts" && id) {
     if (sub === "close" && M === "POST") {
       const d = await b();
+      const why = await closeBlocked(env, id, { close_category: d.category }); if (why) return json({ error: why }, 422);
       await db.prepare("UPDATE contacts SET closed = 1, close_category = ?, close_note = ? WHERE id = ?").bind(s(d.category, 60), s(d.note, 1000), id).run();
       await activity(env, id, user.email, "closed", { category: d.category ?? null });
       await emit(env, ctx, "conversation.closed", { contact_id: id, category: d.category ?? null });

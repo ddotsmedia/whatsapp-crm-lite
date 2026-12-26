@@ -1,3 +1,4 @@
+import { dealBlocked } from "./productivity.js";
 import { Env, json } from "./env.js";
 import { User } from "./auth.js";
 import { sendToContact, SendResult } from "./send.js";
@@ -243,6 +244,10 @@ export async function kommoApi(req: Request, env: Env, user: User, path: string[
     }
     if (M === "POST" && id && sub === "decline") { await db.prepare("DELETE FROM deals WHERE id = ? AND status = 'unsorted'").bind(id).run(); return json({ ok: true }); }
     if (M === "PATCH" && id) {
+      if (Number(d.stage_id)) {
+        const why = await dealBlocked(env, id, Number(d.stage_id), { ...(d.value != null && d.value !== "" ? { value: d.value } : {}), ...("assigned_to" in d ? { assigned_to: d.assigned_to } : {}) });
+        if (why) return json({ error: why }, 422);
+      }
       if (Number(d.stage_id)) { const r = await moveDeal(env, id, Number(d.stage_id), { loss_reason: d.loss_reason }, ctx); if (!r) return json({ error: "Invalid stage" }, 400); }
       const r = await db.prepare(`UPDATE deals SET title = COALESCE(?1, title), value = COALESCE(?2, value), assigned_to = CASE WHEN ?3 = 1 THEN ?4 ELSE assigned_to END WHERE id = ?5 RETURNING *`)
         .bind(s(d.title, 200), d.value == null || d.value === "" ? null : Number(d.value) || 0, "assigned_to" in d ? 1 : 0, Number(d.assigned_to) || null, id).first();

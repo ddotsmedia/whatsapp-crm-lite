@@ -73,6 +73,7 @@ export async function callingApi(req: Request, env: Env, user: User, path: strin
   if (sub === "permission") { // ask the customer for permission to call them
     const c = await db.prepare("SELECT * FROM contacts WHERE id = ?").bind(Number(b.contact_id)).first<any>();
     if (!c) return json({ error: "Contact not found" }, 404);
+    if (!c.phone) return json({ error: "This customer hides their number. Ask for their phone number first." }, 422);
     if (live(env)) {
       const token = await tokenFor(env, c.phone_number_id);
       const r = await fetch(`https://graph.facebook.com/${env.GRAPH_API_VERSION}/${c.phone_number_id}/messages`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },

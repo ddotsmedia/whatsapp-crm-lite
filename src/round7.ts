@@ -1,3 +1,4 @@
+import { numbers } from "./numbers.js";
 import { handleCallEvent } from "./calling.js";
 import webpush from "web-push";
 import { createHmac, timingSafeEqual } from "node:crypto";
@@ -20,11 +21,24 @@ const csv = (rows: any[], cols: string[]) => [cols.join(","), ...rows.map((r) =>
 /** Estimated price per delivered template message (USD). Edit on the Costs page to match Meta's current rate card for your markets. */
 export const DEFAULT_RATES: Record<string, Record<string, number>> = { default: { marketing: 0.025, utility: 0.004, authentication: 0.004, service: 0 } };
 async function rates(env: Env) { try { return { ...DEFAULT_RATES, ...JSON.parse((await setting(env, "rates")) ?? "{}") }; } catch { return DEFAULT_RATES; } }
-/** Records category + estimated cost on an outbound message. Service (in-window) messages are free. */
-export async function applyCost(env: Env, messageId: number, category: string, phone: string | null) {
+/** Since 1 Oct 2026 Meta charges for service (in-window) messages after this many per number each month. */
+export const FREE_SERVICE = 1000;
+const SERVICE_THIS_MONTH = "direction = 'out' AND category = 'service' AND COALESCE(status, '') != 'failed' AND created_at >= strftime('%Y-%m-01', 'now')";
+/** Free service messages used this month, per WhatsApp number. */
+export async function serviceAllowance(env: Env) {
+  const used = (await env.DB.prepare(`SELECT phone_number_id AS id, COUNT(*) AS n FROM messages WHERE ${SERVICE_THIS_MONTH} GROUP BY 1`).all<{ id: string; n: number }>()).results;
+  return (await numbers(env)).map((x) => ({ id: x.id, label: x.label, used: used.find((u) => u.id === x.id)?.n ?? 0, free: FREE_SERVICE }));
+}
+/** Records category + estimated cost on an outbound message. Service messages cost the utility rate (or your own service rate) once the free allowance is used. */
+export async function applyCost(env: Env, messageId: number, category: string, phone: string | null, pnid?: string) {
   const r = await rates(env);
   const prefix = Object.keys(r).filter((k) => k !== "default" && (phone ?? "").startsWith(k)).sort((a, b) => b.length - a.length)[0];
-  const cost = (r[prefix ?? "default"]?.[category] ?? r.default[category] ?? 0);
+  const rate = (k: string) => r[prefix ?? "default"]?.[k] ?? r.default[k] ?? 0;
+  let cost = rate(category);
+  if (category === "service") {
+    const n = pnid ? (await env.DB.prepare(`SELECT COUNT(*) AS n FROM messages WHERE phone_number_id = ? AND id != ? AND ${SERVICE_THIS_MONTH}`).bind(pnid, messageId).first<{ n: number }>())!.n : 0;
+    cost = n < FREE_SERVICE ? 0 : rate("service") || rate("utility");
+  }
   await env.DB.prepare("UPDATE messages SET category = ?, cost = ? WHERE id = ?").bind(category, cost, messageId).run();
 }
 
@@ -37,16 +51,22 @@ async function vapid(env: Env) {
   await putSetting(env, "vapid", JSON.stringify(k));
   return k;
 }
-/** Sends a push alert to the contact's assigned agent (or everyone if unassigned). Dead subscriptions are removed. */
+/** Push alert to one person's devices. */
+export const pushToUser = async (env: Env, userId: number, msg: { title: string; body: string; url: string }) =>
+  pushAll(env, (await env.DB.prepare("SELECT endpoint, sub_json FROM push_subs WHERE user_id = ?").bind(userId).all<any>()).results, msg);
+/** Sends to each subscription. Dead subscriptions are removed. */
+async function pushAll(env: Env, subs: any[], msg: { title: string; body: string; url: string }) {
+  if (!subs.length) return;
+  const k = await vapid(env), payload = JSON.stringify(msg);
+  await Promise.all(subs.map((s) => webpush.sendNotification(JSON.parse(s.sub_json), payload, { vapidDetails: { subject: String(env.VAPID_SUBJECT ?? "mailto:admin@localhost"), ...k }, TTL: 3600 })
+    .catch(async (e: any): Promise<unknown> => (e?.statusCode === 404 || e?.statusCode === 410) && env.DB.prepare("DELETE FROM push_subs WHERE endpoint = ?").bind(s.endpoint).run())));
+}
+/** Sends a push alert to the contact's assigned agent (or everyone if unassigned). */
 export async function notifyPush(env: Env, contactId: number, text: string | null) {
   const c = await env.DB.prepare("SELECT name, phone, assigned_to FROM contacts WHERE id = ?").bind(contactId).first<any>();
   if (!c) return;
   const subs = (await env.DB.prepare("SELECT endpoint, sub_json FROM push_subs WHERE ?1 IS NULL OR user_id = ?1").bind(c.assigned_to ?? null).all<any>()).results;
-  if (!subs.length) return;
-  const k = await vapid(env);
-  const payload = JSON.stringify({ title: c.name || (c.phone ? "+" + c.phone : "New message"), body: (text ?? "📎 Attachment").slice(0, 140), url: `/admin/#inbox` });
-  await Promise.all(subs.map((s) => webpush.sendNotification(JSON.parse(s.sub_json), payload, { vapidDetails: { subject: String(env.VAPID_SUBJECT ?? "mailto:admin@localhost"), ...k }, TTL: 3600 })
-    .catch(async (e: any): Promise<unknown> => (e?.statusCode === 404 || e?.statusCode === 410) && env.DB.prepare("DELETE FROM push_subs WHERE endpoint = ?").bind(s.endpoint).run())));
+  await pushAll(env, subs, { title: c.name || (c.phone ? "+" + c.phone : "New message"), body: (text ?? "📎 Attachment").slice(0, 140), url: `/admin/#inbox` });
 }
 
 // ---------- Payments ----------
@@ -257,7 +277,7 @@ export async function round7Api(req: Request, env: Env, user: User, path: string
       db.prepare("SELECT COALESCE(u.email, 'automation') AS agent, COUNT(*) AS messages, ROUND(SUM(COALESCE(m.cost, 0)), 4) AS cost FROM messages m LEFT JOIN admin_users u ON u.id = m.sent_by WHERE m.direction = 'out' AND m.broadcast_id IS NULL AND COALESCE(m.status, '') != 'failed' AND m.created_at >= datetime('now', ?) GROUP BY 1 ORDER BY cost DESC").bind(since).all(),
     ]);
     const total = (byCat.results as any[]).reduce((s, r) => s + r.cost, 0);
-    return json({ days, total: Math.round(total * 10000) / 10000, simulated: !live(env), by_category: byCat.results, by_month: byMonth.results, by_broadcast: byBroadcast.results, by_agent: byAgent.results });
+    return json({ days, total: Math.round(total * 10000) / 10000, simulated: !live(env), allowance: await serviceAllowance(env), by_category: byCat.results, by_month: byMonth.results, by_broadcast: byBroadcast.results, by_agent: byAgent.results });
   }
 
   if (res === "forms") {

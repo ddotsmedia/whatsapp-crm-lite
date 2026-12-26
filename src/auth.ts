@@ -1,4 +1,5 @@
 import { Env, json } from "./env.js";
+import { challengeUser, checkCode, codeError, has2fa } from "./totp.js";
 import { randomToken, sha256, verifyPassword } from "./crypto.js";
 
 export interface User { id: number; email: string; role: "reviewer" | "admin" }
@@ -6,7 +7,15 @@ const COOKIE = "wcl_session";
 const TTL_HOURS = 12;
 
 export async function login(req: Request, env: Env): Promise<Response> {
-  const { email, password } = (await req.json().catch(() => ({}))) as any;
+  const { email, password, code, challenge } = (await req.json().catch(() => ({}))) as any;
+  if (typeof challenge === "string") { // second step after social sign-in
+    const id = await challengeUser(env, challenge);
+    if (!id) return json({ error: "challenge_expired" }, 401);
+    const r = await checkCode(env, id, code);
+    if (r !== "ok") return codeError(r);
+    await env.DB.prepare("DELETE FROM login_challenges WHERE user_id = ?").bind(id).run();
+    return json({ ok: true }, 200, { "set-cookie": await startSession(env, id) });
+  }
   if (typeof email !== "string" || typeof password !== "string") return json({ error: "bad_request" }, 400);
   const u = await env.DB.prepare("SELECT id, password_hash, disabled, pending FROM admin_users WHERE email = ? AND (disabled = 0 OR pending = 1)")
     .bind(email.trim().toLowerCase()).first<{ id: number; password_hash: string; disabled: number; pending: number }>();
@@ -14,6 +23,11 @@ export async function login(req: Request, env: Env): Promise<Response> {
   const ok = await verifyPassword(password, u?.password_hash ?? "pbkdf2$100000$00$00");
   if (!u || !ok) return json({ error: "invalid_login" }, 401);
   if (u.pending) return json({ error: "pending_approval" }, 403);
+  if (await has2fa(env, u.id)) {
+    if (!code) return json({ error: "code_required" }, 401);
+    const r = await checkCode(env, u.id, code);
+    if (r !== "ok") return codeError(r);
+  }
   return json({ ok: true }, 200, { "set-cookie": await startSession(env, u.id) });
 }
 

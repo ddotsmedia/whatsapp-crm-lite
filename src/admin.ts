@@ -15,6 +15,8 @@ import { translateApi } from "./translate.js";
 import { scoringApi } from "./scoring.js";
 import { catalogApi } from "./catalog.js";
 import { voiceAgentApi } from "./voiceagent.js";
+import { closeBlocked, productivityApi, saveMentions } from "./productivity.js";
+import { clearResetSql } from "./totp.js";
 import { accountApi } from "./account.js";
 import { customFields, sendCsat } from "./engage.js";
 import { growthApi, slaMinutes } from "./growth.js";
@@ -31,7 +33,7 @@ import { kommoApi } from "./kommo.js";
 const CONTACT_FIELDS = ["name", "email", "company", "notes", "stage", "assigned_to", "blocked", "closed", "follow_up_at", "opted_in", "deal_value"] as const;
 
 export async function adminApi(req: Request, env: Env, user: User, path: string[], ctx: ExecutionContext): Promise<Response> {
-  const handled = (await accountApi(req, env, user, path)) ?? (await voiceAgentApi(req, env, user, path)) ?? (await catalogApi(req, env, user, path, ctx)) ?? (await scoringApi(req, env, user, path)) ?? (await translateApi(req, env, user, path)) ?? (await callingApi(req, env, user, path)) ?? (await analyticsApi(req, env, user, path)) ?? (await qualifyApi(req, env, user, path, ctx)) ?? (await workspacesApi(req, env, user, path)) ?? (await numbersApi(req, env, user, path)) ?? (await kommoApi(req, env, user, path, ctx)) ?? (await sleekApi(req, env, user, path, ctx)) ?? (await whapiApi(req, env, user, path)) ?? (await watiApi(req, env, user, path, ctx)) ?? (await respondApi(req, env, user, path, ctx)) ?? (await round7Api(req, env, user, path, ctx)) ?? (await jobsApi(req, env, user, path, ctx)) ?? (await workApi(req, env, user, path, ctx)) ?? (await reportsApi(req, env, user, path)) ?? (await growthApi(req, env, user, path)) ?? (await autoApi(req, env, user, path, ctx)) ?? (await integrationsApi(req, env, user, path, ctx)) ?? (await extraApi(req, env, user, path, ctx));
+  const handled = (await accountApi(req, env, user, path)) ?? (await productivityApi(req, env, user, path, ctx)) ?? (await voiceAgentApi(req, env, user, path)) ?? (await catalogApi(req, env, user, path, ctx)) ?? (await scoringApi(req, env, user, path)) ?? (await translateApi(req, env, user, path)) ?? (await callingApi(req, env, user, path)) ?? (await analyticsApi(req, env, user, path)) ?? (await qualifyApi(req, env, user, path, ctx)) ?? (await workspacesApi(req, env, user, path)) ?? (await numbersApi(req, env, user, path)) ?? (await kommoApi(req, env, user, path, ctx)) ?? (await sleekApi(req, env, user, path, ctx)) ?? (await whapiApi(req, env, user, path)) ?? (await watiApi(req, env, user, path, ctx)) ?? (await respondApi(req, env, user, path, ctx)) ?? (await round7Api(req, env, user, path, ctx)) ?? (await jobsApi(req, env, user, path, ctx)) ?? (await workApi(req, env, user, path, ctx)) ?? (await reportsApi(req, env, user, path)) ?? (await growthApi(req, env, user, path)) ?? (await autoApi(req, env, user, path, ctx)) ?? (await integrationsApi(req, env, user, path, ctx)) ?? (await extraApi(req, env, user, path, ctx));
   if (handled) return handled;
   const db = env.DB, M = req.method, isAdmin = user.role === "admin";
   const [res, idStr, sub, subId] = path;
@@ -40,7 +42,7 @@ export async function adminApi(req: Request, env: Env, user: User, path: string[
   const stages = list(env.STAGES || "new,qualified,customer,lost");
 
   if (res === "me" && M === "GET") {
-    const users = await db.prepare("SELECT id, email, role, disabled, pending FROM admin_users WHERE expires_at IS NULL OR expires_at > datetime('now') ORDER BY pending DESC, email").all();
+    const users = await db.prepare("SELECT id, email, role, disabled, pending, totp_enabled FROM admin_users WHERE expires_at IS NULL OR expires_at > datetime('now') ORDER BY pending DESC, email").all();
     const tags = await db.prepare("SELECT id, name, color FROM tags ORDER BY name").all();
     return json({ ...user, stages, users: users.results, tags: tags.results, numbers: (await numbers(env)).map(({ id, label }) => ({ id, label })), custom_fields: await customFields(env), sla_minutes: await slaMinutes(env) });
   }
@@ -97,6 +99,7 @@ export async function adminApi(req: Request, env: Env, user: User, path: string[
 
     if (!sub && M === "PATCH") {
       const b = await body();
+      if (b.closed) { const why = await closeBlocked(env, id, "assigned_to" in b ? { assigned_to: b.assigned_to } : {}); if (why) return json({ error: why }, 422); }
       if (b.custom && typeof b.custom === "object") {
         const allowed = await customFields(env);
         const patch = Object.fromEntries(Object.entries(b.custom).filter(([k]) => allowed.includes(k)).map(([k, v]) => [k, v === "" || v == null ? null : String(v).slice(0, 500)]));
@@ -125,7 +128,7 @@ export async function adminApi(req: Request, env: Env, user: User, path: string[
 
     if (sub === "messages" && M === "POST") {
       const b = await body();
-      const out = b.template_id ? { template_id: Number(b.template_id), params: b.params } : Array.isArray(b.options) && b.options.length ? { interactive: b.text, options: b.options } : { text: b.text };
+      const out = b.template_id ? { template_id: Number(b.template_id), params: b.params } : b.ask_phone ? { ask_phone: String(b.text ?? "") } : Array.isArray(b.options) && b.options.length ? { interactive: b.text, options: b.options } : { text: b.text };
       const r = await sendToContact(env, id, out, { userId: user.id, label: user.email }, undefined, ctx);
       return json(r, r.ok ? 200 : 422);
     }
@@ -134,7 +137,8 @@ export async function adminApi(req: Request, env: Env, user: User, path: string[
       const b = await body();
       const text = String(b.body ?? "").trim().slice(0, 5000);
       if (!text) return json({ error: "Note is empty" }, 400);
-      await db.prepare("INSERT INTO internal_notes (contact_id, user_email, body) VALUES (?, ?, ?)").bind(id, user.email, text).run();
+      const n = await db.prepare("INSERT INTO internal_notes (contact_id, user_email, body) VALUES (?, ?, ?) RETURNING id").bind(id, user.email, text).first<{ id: number }>();
+      await saveMentions(env, id, n!.id, text, user, ctx);
       return json({ ok: true });
     }
 
@@ -189,6 +193,7 @@ export async function adminApi(req: Request, env: Env, user: User, path: string[
       const stmts = [db.prepare("UPDATE admin_users SET role = COALESCE(?2, role), disabled = COALESCE(?3, disabled), pending = CASE WHEN ?3 = 0 THEN 0 ELSE pending END WHERE id = ?1")
         .bind(id, "role" in b ? role : null, "disabled" in b ? (b.disabled ? 1 : 0) : null)];
       if (b.password) stmts.push(db.prepare("UPDATE admin_users SET password_hash = ? WHERE id = ?").bind(await hashPassword(b.password), id));
+      if (b.reset_2fa) stmts.push(db.prepare(clearResetSql).bind(id), db.prepare("INSERT INTO activity (contact_id, user_email, action, detail) VALUES (NULL, ?, '2fa.reset', ?)").bind(user.email, JSON.stringify({ user_id: id })));
       if (b.disabled || b.password) stmts.push(db.prepare("DELETE FROM admin_sessions WHERE user_id = ?").bind(id));
       await db.batch(stmts);
       return json({ ok: true });

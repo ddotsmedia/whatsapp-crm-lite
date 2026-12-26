@@ -7,7 +7,7 @@ import { sendTelegram } from "./respond.js";
 import { sendSocial } from "./wati.js";
 import { sendWebchat } from "./sleek.js";
 
-export type Outbound = { text: string } | { template_id: number; params?: string[] } | { media: File; caption?: string } | { interactive: string; options: string[]; ids?: string[] } | { form_id: number } | { products: string[]; names?: string[]; catalog_id: string; text: string; header?: string };
+export type Outbound = { text: string } | { template_id: number; params?: string[] } | { media: File; caption?: string } | { interactive: string; options: string[]; ids?: string[] } | { form_id: number } | { ask_phone: string } | { products: string[]; names?: string[]; catalog_id: string; text: string; header?: string };
 export interface SendResult { ok: boolean; status: string; error?: string; id?: number }
 
 // WhatsApp Cloud API limits per media type.
@@ -17,6 +17,14 @@ const MEDIA_TYPES: Record<string, [string, number]> = {
   "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": ["document", 1e8], "text/plain": ["document", 1e8],
   "audio/mpeg": ["audio", 16e6], "audio/ogg": ["audio", 16e6], "video/mp4": ["video", 16e6],
 };
+/**
+ * Where Meta should deliver: the phone number, or the business-scoped user ID ("AE.1a2b...") of a customer
+ * who uses a WhatsApp username and hides their number. Null = nothing we can send to.
+ */
+export function address(c: { phone?: string | null; wa_user_id?: string | null }): { to: string } | { recipient: string } | null {
+  if (c.phone) return { to: c.phone };
+  return /^[A-Z]{2}\.[A-Za-z0-9.]{1,140}$/.test(c.wa_user_id ?? "") ? { recipient: c.wa_user_id! } : null;
+}
 const safeName = (n: string) => (n || "file").replace(/[^\w.\- ]/g, "_").slice(0, 120);
 const WINDOW_MS = 24 * 3600 * 1000;
 export const inWindow = (c: { last_inbound_at?: string | null }) => !!c.last_inbound_at && Date.now() - Date.parse(c.last_inbound_at) < WINDOW_MS;
@@ -55,6 +63,11 @@ export async function sendToContact(env: Env, contactId: number, out: Outbound, 
     if (env.SEND_MODE === "live" && !f.meta_flow_id) return { ok: false, status: "error", error: "Publish the form in Meta and save its Flow ID first" };
     body = `${f.body}\n[${f.cta}]`;
     payload = { type: "interactive", interactive: { type: "flow", body: { text: f.body }, action: { name: "flow", parameters: { flow_message_version: "3", flow_token: `form:${f.id}`, flow_id: f.meta_flow_id, flow_cta: f.cta, flow_action: "navigate", flow_action_payload: { screen: "FORM" } } } } };
+  } else if ("ask_phone" in out) { // button that shares the customer's number with one tap
+    if (!inWindow(c)) return { ok: false, status: "error", error: "Outside the 24-hour window: use a template" };
+    const text = out.ask_phone.trim().slice(0, 1024) || "Could you share your phone number so we can help you better?";
+    body = `${text}\n[Share phone number]`;
+    payload = { type: "interactive", interactive: { type: "request_contact_info", body: { text }, action: { name: "request_contact_info" } } };
   } else if ("media" in out) {
     file = out.media;
     if (!inWindow(c)) return { ok: false, status: "error", error: "Outside the 24-hour window: use a template" };
@@ -103,7 +116,9 @@ export async function sendToContact(env: Env, contactId: number, out: Outbound, 
 
   let waId = `sim.${crypto.randomUUID()}`, status = "simulated", error: string | null = null;
   if (env.SEND_MODE === "live") {
-    if (!c.phone) return { ok: false, status: "error", error: "Contact has no phone number (username-only users can't be messaged yet)" };
+    const dest = address(c);
+    if (!dest) return { ok: false, status: "error", error: "Contact has no phone number or WhatsApp user ID" };
+    if (!c.phone && category === "authentication") return { ok: false, status: "error", error: "Login-code templates need a phone number. Ask the customer to share it first." };
     const token = await tokenFor(env, c.phone_number_id);
     if (!token) return { ok: false, status: "error", error: "WHATSAPP_ACCESS_TOKEN not configured" };
     try {
@@ -116,7 +131,7 @@ export async function sendToContact(env: Env, contactId: number, out: Outbound, 
       }
       const r = await fetch(`https://graph.facebook.com/${env.GRAPH_API_VERSION}/${c.phone_number_id}/messages`, {
         method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-        body: JSON.stringify({ messaging_product: "whatsapp", recipient_type: "individual", to: c.phone, ...payload }),
+        body: JSON.stringify({ messaging_product: "whatsapp", recipient_type: "individual", ...dest, ...payload }),
         signal: AbortSignal.timeout(15000),
       });
       const j = (await r.json().catch(() => ({}))) as any;
@@ -129,7 +144,7 @@ export async function sendToContact(env: Env, contactId: number, out: Outbound, 
     .bind(c.id, c.phone_number_id, waId, payload.type, body || null, status, error, by.userId ?? null, broadcastId ?? null, new Date().toISOString(),
       file ? payload[payload.type].id ?? null : null, file?.type ?? null, file ? safeName(file.name) : null).first<{ id: number }>();
   if (original) await db.prepare("UPDATE messages SET translation = ? WHERE id = ?").bind(original, row!.id).run();
-  if (status !== "failed") await applyCost(env, row!.id, category, c.phone);
+  if (status !== "failed") await applyCost(env, row!.id, category, c.phone, c.phone_number_id);
   await db.prepare("UPDATE contacts SET last_message_at = ?, closed = 0 WHERE id = ?").bind(new Date().toISOString(), c.id).run();
   if (status !== "failed") await emit(env, ctx, "message.sent", { contact_id: c.id, message_id: row!.id, type: payload.type, body, by: by.label });
   return status === "failed" ? { ok: false, status, error: error!, id: row!.id } : { ok: true, status, id: row!.id };

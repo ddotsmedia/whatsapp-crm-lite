@@ -3,6 +3,7 @@ import { dirname, join } from "node:path";
 import { SqliteD1 } from "./db.js";
 import { Env, json } from "./env.js";
 import { User, startSession } from "./auth.js";
+import { has2fa } from "./totp.js";
 
 /**
  * Multiple workspaces: every workspace gets its own SQLite database, so contacts, chats, users, settings and
@@ -86,6 +87,7 @@ export async function workspacesApi(req: Request, env: Env, user: User, path: st
     if (!target) return json({ error: "Workspace not found" }, 404);
     const m = await memberRole(target, user.email);
     if (!m) return json({ error: "You are not a member of that workspace. Ask its admin to add your email on its Settings › Team page." }, 403);
+    if ((await has2fa(target, m.id)) && !(await has2fa(env, user.id))) return json({ error: "Your account in that workspace uses two-factor login. Turn it on here too (Account & access) before switching." }, 403);
     const headers = new Headers({ "content-type": "application/json" });
     headers.append("set-cookie", await als.run(target, () => startSession(target, m.id)));
     headers.append("set-cookie", wsCookie(slug === "main" ? "" : slug));

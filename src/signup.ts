@@ -4,6 +4,7 @@
 import { Env, json } from "./env.js";
 import { hashPassword, randomToken } from "./crypto.js";
 import { startSession } from "./auth.js";
+import { has2fa, newChallenge } from "./totp.js";
 
 type Identity = { subject: string; email: string; verified: boolean };
 interface Provider { label: string; ready: (e: Env) => boolean; auth: string; token: string; scope: string; extra?: Record<string, string>; profile: (tok: any, e: Env) => Promise<Identity> }
@@ -126,5 +127,6 @@ export async function finish(env: Env, provider: string, id: Identity): Promise<
   }
   if (u!.pending) return back("?signup=pending");
   if (u!.disabled) return back("?signin=error&reason=disabled");
+  if (await has2fa(env, u!.id)) return back(`#2fa=${await newChallenge(env, u!.id)}`);
   return back("", await startSession(env, u!.id));
 }

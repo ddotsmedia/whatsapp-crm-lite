@@ -66,6 +66,13 @@ function showLogin() {
         : el("button", { type: "button", class: "btn social-btn off " + p.id, disabled: true, title: p.label + " sign-in is not set up yet", "aria-label": p.label + " sign-in (not set up)", "data-label": p.label }, ...kids);
     }));
   }).catch(() => {});
+  const askCode = () => { // two-factor: show only the code box
+    form.querySelectorAll("label").forEach((x) => (x.hidden = x.id !== "code-row")); $("#su-switch").style.display = "none"; $("#social").hidden = true;
+    form.email.required = form.password.required = false; $("#login-btn").textContent = "Verify"; err.textContent = "";
+    sub.textContent = "Enter the 6-digit code from your authenticator app, or a recovery code."; $("#code-row input").focus();
+  };
+  const challenge = /^#2fa=([a-f0-9]{64})$/.exec(location.hash)?.[1];
+  if (challenge) { history.replaceState(null, "", location.pathname); askCode(); }
   form.onsubmit = async (e) => {
     e.preventDefault();
     const f = new FormData(form); err.classList.remove("ok");
@@ -76,8 +83,12 @@ function showLogin() {
       setMode("signin"); form.reset(); err.textContent = msgs.pending; err.classList.add("ok");
       return;
     }
-    const r = await send("login", { email: f.get("email"), password: f.get("password") });
-    r.ok ? start() : (err.textContent = r.body.error === "pending_approval" ? "Your account is waiting for an admin to approve it." : "Sign-in failed");
+    const code = $("#code-row input").value.trim(), step2 = !$("#code-row").hidden;
+    const r = await send("login", challenge ? { challenge, code } : { email: f.get("email"), password: f.get("password"), ...(step2 ? { code } : {}) });
+    if (r.ok) return start();
+    if (r.body.error === "code_required") return askCode();
+    if (r.body.error === "challenge_expired") { showLogin(); return ($(".err").textContent = "Sign-in expired. Please sign in again."); }
+    err.textContent = { pending_approval: "Your account is waiting for an admin to approve it.", code_invalid: "That code is wrong or already used.", too_many_codes: "Too many wrong codes. Try again in 15 minutes." }[r.body.error] || "Sign-in failed";
   };
 }
 async function loadMe() { const keep = me && { quick: me.quick, templates: me.templates, sequences: me.sequences }; me = { ...keep, ...(await api("me")).body }; }
@@ -87,7 +98,7 @@ const PAGES = [["home", "🏠", "Home"], ["inbox", "💬", "Inbox"], ["contacts"
 function go(name) { page = name; renderNav(); (({ jobs, home, inbox, contacts, pipeline, dashboard, reports, broadcasts, automation, tasks, orders, search, tools, audit, settings })[name] || window[name])(); }
 function renderNav() {
   $("#nav").replaceChildren(...PAGES.filter((p) => !p[3] || me.role === "admin").map(([id, ico, label]) =>
-    el("button", { class: page === id ? "on" : "", onclick: () => go(id) }, el("span", { class: "ico" }, ico), el("span", { class: "lbl" }, label), id === "inbox" && lastUnread > 0 ? el("span", { class: "count" }, lastUnread) : id === "jobs" && pendingJobs > 0 ? el("span", { class: "count" }, pendingJobs) : null)));
+    el("button", { class: page === id ? "on" : "", onclick: () => go(id) }, el("span", { class: "ico" }, ico), el("span", { class: "lbl" }, label), id === "inbox" && lastUnread > 0 ? el("span", { class: "count" }, lastUnread) : id === "mywork" && window.mentionCount > 0 ? el("span", { class: "count" }, window.mentionCount) : id === "jobs" && pendingJobs > 0 ? el("span", { class: "count" }, pendingJobs) : null)));
 }
 async function start() {
   await loadMe();
@@ -155,7 +166,7 @@ async function openContact(id) {
     el("button", { class: "star" + (m.starred ? " on" : ""), title: m.starred ? "Unstar" : "Star", onclick: async () => { await send(`messages/${m.id}/star`, { starred: !m.starred }); openContact(id); } }, m.starred ? "★" : "☆"),
     el("small", {}, new Date(m.sent_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }), m.sent_by ? " · " + m.sent_by.split("@")[0] : "", m.status === "simulated" ? " · simulated" : "", m.error ? " · " + m.error : "", m.direction === "out" ? tick(m.status) : null))));
   let lastDay = ""; [...msgs.children].forEach((b, i) => { const day = new Date(items[i].sent_at).toDateString(); if (day !== lastDay) { msgs.insertBefore(el("div", { class: "daysep" }, el("span", {}, day)), b); lastDay = day; } });
-  $("#thread").replaceChildren(el("div", { class: "thead" }, avatar(c), el("div", {}, el("b", {}, c.name || c.phone || "@" + c.username), el("div", { class: "muted" }, c.phone ? "+" + c.phone : "phone hidden", c.username ? " · @" + c.username : "", " · ", d.window_open ? "🟢 reply window open" : "⚪ window closed (templates only)"), el("div", { id: "viewing", class: "late" })),
+  $("#thread").replaceChildren(el("div", { class: "thead" }, avatar(c), el("div", {}, el("b", {}, c.name || c.phone || "@" + c.username), el("div", { class: "muted" }, c.phone ? "+" + c.phone : "phone hidden", !c.phone && (c.channel || "whatsapp") === "whatsapp" && d.window_open ? [" ", el("button", { title: "Sends a message with a button that shares their number", onclick: async () => { const r = await send(`contacts/${id}/messages`, { ask_phone: true }); r.ok ? openContact(id) : alertErr(r); } }, "📱 Ask for number")] : "", c.username ? " · @" + c.username : "", " · ", d.window_open ? "🟢 reply window open" : "⚪ window closed (templates only)"), el("div", { id: "viewing", class: "late" })),
       el("div", { class: "row", style: "margin-left:auto" }, el("button", { title: c.pinned ? "Unpin" : "Pin to top", onclick: async () => { await send(`pin/${id}`, { pinned: !c.pinned }); openContact(id); } }, c.pinned ? "📌 Unpin" : "📌 Pin"),
         el("select", { title: "Snooze: hide until a new message or the time passes", onchange: async (e) => { const v = e.target.value; if (v === "") return; const t = new Date(); if (v === "tomorrow") { t.setDate(t.getDate() + 1); t.setHours(9, 0, 0, 0); } else if (v === "week") { t.setDate(t.getDate() + 7); t.setHours(9, 0, 0, 0); } else t.setHours(t.getHours() + Number(v));
           await send(`snooze/${id}`, { until: v === "off" ? null : t.toISOString() }); toast(v === "off" ? "Unsnoozed" : "Snoozed until " + t.toLocaleString()); openContact(id); } },
@@ -251,6 +262,8 @@ async function poll() {
     if ("Notification" in window && Notification.permission === "granted" && document.hidden) new Notification("New WhatsApp message", { body: body.items[0]?.preview || "" });
   } else if (!n) document.title = "Ddotscrm";
   lastUnread = n;
+  const seen = window.mentionCount; window.mentionCount = (await api("my-work/count")).body.mentions || 0;
+  if (seen >= 0 && window.mentionCount > seen) toast("💬 A colleague mentioned you. See My work.");
   if (me.role === "admin") { // alert admins about new job posts waiting for review
     const j = (await api("jobs/summary")).body.pending ?? 0;
     if (pendingJobs >= 0 && j > pendingJobs) { toast(`📥 New job post waiting for review (${j} waiting)`); if ("Notification" in window && Notification.permission === "granted") new Notification("New job post to review", { body: `${j} waiting on the Job waiting list` }); if (page === "jobs") jobs(); }
@@ -340,7 +353,7 @@ async function contacts(q = "") {
     el("select", { onchange: (e) => bulk("stage", e.target.value) }, opt("", "Set stage…"), me.stages.map((s) => opt(s, s))),
     el("select", { onchange: (e) => bulk("assign", e.target.value) }, opt("", "Assign to…"), me.users.filter((u) => !u.disabled).map((u) => opt(u.id, u.email))),
     el("input", { placeholder: "Add tag + Enter", onkeydown: (e) => e.key === "Enter" && bulk("tag", e.target.value) }),
-    el("button", { onclick: () => bulk("close") }, "Mark done"), el("button", { onclick: () => bulk("opt_in", 1) }, "Mark opted-in")); };
+    el("button", { onclick: () => bulk("close") }, "Mark done"), window.macroPicker?.(() => [...csel], () => contacts(q)), el("button", { onclick: () => bulk("opt_in", 1) }, "Mark opted-in")); };
   const bulk = async (action, value) => { if (value === "") return; const r = await send("contacts/bulk", { ids: [...csel], action, value }); r.ok ? (toast(`Updated ${r.body.count} contacts`), await loadMe(), contacts(q)) : alertErr(r); };
   const all = el("input", { type: "checkbox", style: "width:auto", onchange: (e) => { document.querySelectorAll(".csel").forEach((c) => { c.checked = e.target.checked; c.checked ? csel.add(+c.value) : csel.delete(+c.value); }); refreshBar(); } });
   app.replaceChildren(el("div", { class: "row" }, el("h1", { style: "flex:1" }, "Contacts"), el("input", { placeholder: "Search…", value: q, style: "width:260px", onkeydown: (e) => e.key === "Enter" && contacts(e.target.value) }),
@@ -478,7 +491,8 @@ async function settings() {
     el("td", {}, u.email), el("td", {}, el("select", { onchange: async (e) => { const r = await send(`users/${u.id}`, { role: e.target.value }, "PATCH"); r.ok ? settings() : alertErr(r); } }, opt("reviewer", "agent", u.role), opt("admin", "admin", u.role))),
     el("td", {}, u.pending ? el("b", { class: "err" }, "pending approval") : u.disabled ? "disabled" : "active"),
     el("td", {}, el("button", { class: u.pending ? "primary" : "", onclick: async () => { const r = await send(`users/${u.id}`, { disabled: !u.disabled }, "PATCH"); r.ok ? settings() : alertErr(r); } }, u.pending ? "Approve" : u.disabled ? "Enable" : "Disable"), " ",
-      el("button", { onclick: async () => { const p = prompt("New password (12+ characters)"); if (p) { const r = await send(`users/${u.id}`, { password: p }, "PATCH"); r.ok ? toast("Password changed") : alertErr(r); } } }, "Reset password")))));
+      el("button", { onclick: async () => { const p = prompt("New password (12+ characters)"); if (p) { const r = await send(`users/${u.id}`, { password: p }, "PATCH"); r.ok ? toast("Password changed") : alertErr(r); } } }, "Reset password"),
+      u.totp_enabled ? el("button", { title: "Use when someone lost their phone and recovery codes", onclick: async () => { if (!confirm(`Turn off two-factor login for ${u.email}?`)) return; const r = await send(`users/${u.id}`, { reset_2fa: true }, "PATCH"); r.ok ? (toast("Two-factor login turned off"), settings()) : alertErr(r); } }, "Reset 2FA") : null))));
   const tags = me.tags.map((t) => el("div", { class: "row" }, tagEl(t), el("input", { type: "color", value: t.color, style: "width:50px", onchange: async (e) => { await send(`tags/${t.id}`, { color: e.target.value }, "PATCH"); settings(); } }),
     el("button", { class: "danger", onclick: async () => { if (confirm(`Delete tag "${t.name}" from all contacts?`)) { await api(`tags/${t.id}`, { method: "DELETE" }); settings(); } } }, "Delete")));
   const [tpl, qr, con, del, keys, st, rules] = await Promise.all(["templates", "quick-replies", "connectors", "deliveries", "api-keys", "settings", "auto-rules"].map((p) => api(p).then((r) => r.body)));

@@ -1,3 +1,4 @@
+import { assignWaiting, closeQuiet } from "./chat.js";
 import { runStoreFlows } from "./whapi.js";
 import { purgeOld, resumeWorkflows } from "./respond.js";
 import { recoverCarts } from "./wati.js";
@@ -36,7 +37,7 @@ let lastRun = 0;
 export function runDue(env: Env, ctx: ExecutionContext, force = false) {
   if (!force && Date.now() - lastRun < 20000) return;
   lastRun = Date.now();
-  ctx.waitUntil(Promise.all([sendScheduled(env, ctx), deliverDue(env), processBroadcasts(env, ctx), remindAppointments(env, ctx), resumeWorkflows(env, ctx), recoverCarts(env, ctx), runStoreFlows(env, ctx), runDateRules(env, ctx), purgeOld(env)]).catch((e) => console.error("background", e.message)));
+  ctx.waitUntil(Promise.all([sendScheduled(env, ctx), deliverDue(env), processBroadcasts(env, ctx), remindAppointments(env, ctx), resumeWorkflows(env, ctx), recoverCarts(env, ctx), runStoreFlows(env, ctx), runDateRules(env, ctx), purgeOld(env), assignWaiting(env), closeQuiet(env, ctx)]).catch((e) => console.error("background", e.message)));
 }
 
 

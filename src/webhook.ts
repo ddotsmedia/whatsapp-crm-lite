@@ -19,6 +19,9 @@ import { maybeAutoReply } from "./extra.js";
 import { keywordReply } from "./auto.js";
 import { autoAssign, recordCsat } from "./engage.js";
 import { handleFlow } from "./growth.js";
+import { saveReaction } from "./chat.js";
+import { noteHealth } from "./setup.js";
+import { locationText } from "./send.js";
 
 const MAX_BODY = 1_000_000;
 
@@ -28,6 +31,7 @@ export async function handleWebhook(req: Request, env: Env, ctx?: ExecutionConte
     const ok = url.searchParams.get("hub.mode") === "subscribe" && !!env.WEBHOOK_VERIFY_TOKEN &&
       url.searchParams.get("hub.verify_token") === env.WEBHOOK_VERIFY_TOKEN;
     const challenge = url.searchParams.get("hub.challenge");
+    if (ok && challenge) await noteHealth(env, "verified");
     return ok && challenge ? new Response(challenge) : new Response("Forbidden", { status: 403 });
   }
   if (req.method !== "POST") return new Response("Method not allowed", { status: 405 });
@@ -35,8 +39,10 @@ export async function handleWebhook(req: Request, env: Env, ctx?: ExecutionConte
 
   const raw = await req.arrayBuffer();
   if (raw.byteLength > MAX_BODY) return new Response("Too large", { status: 413 });
-  if (!(await verifyMetaSignature(raw, req.headers.get("x-hub-signature-256"), env.META_APP_SECRET)))
+  if (!(await verifyMetaSignature(raw, req.headers.get("x-hub-signature-256"), env.META_APP_SECRET))) {
+    await noteHealth(env, "bad_signature");
     return new Response("Invalid signature", { status: 401 });
+  }
 
   let payload: any;
   try { payload = JSON.parse(new TextDecoder().decode(raw)); } catch { return new Response("Invalid JSON", { status: 400 }); }
@@ -44,8 +50,12 @@ export async function handleWebhook(req: Request, env: Env, ctx?: ExecutionConte
     return new Response("OK"); // not ours; acknowledge so Meta doesn't retry
 
   try {
+    await noteHealth(env, "webhook");
+    const ids = new Set<string>(payload.entry.flatMap((e: any) => (e?.changes ?? []).map((c: any) => String(c?.value?.metadata?.phone_number_id ?? ""))).filter(Boolean));
+    for (const id of await allowedIds(env)) ids.delete(id);
     await persist(env, payload, ctx);
-    if (!(env as any).WORKSPACE) for (const w of await otherEnvs()) await als.run(w, async () => { if (await persist(w, payload, ctx)) bus.emit("inbox", { type: "message" }); });
+    if (!(env as any).WORKSPACE) for (const w of await otherEnvs()) await als.run(w, async () => { const own = (await allowedIds(w)).filter((id) => ids.delete(id)); if (own.length) await noteHealth(w, "webhook"); if (await persist(w, payload, ctx)) bus.emit("inbox", { type: "message" }); });
+    if (ids.size) await noteHealth(env, "unknown_number", [...ids].join(", ")); // Meta sends for a number that isn't added here
   } catch (e) {
     console.error("intake persistence failed", (e as Error).message);
     return new Response("Intake unavailable", { status: 503 }); // Meta retries
@@ -72,6 +82,7 @@ export async function persist(env: Env, payload: any, ctx?: ExecutionContext): P
       for (const m of v.messages.slice(0, 100)) {
         if (typeof m?.id !== "string" || m.group_id) continue;
         if (await identityChange(env.DB, pnid, m)) { saved++; continue; }
+        if (m.type === "reaction") { await saveReaction(env, pnid, m); saved++; continue; }
         const senderKey = str(m.from_user_id) ?? str(m.from);
         if (!senderKey) continue;
         const c = contacts.find((x) => x?.user_id === m.from_user_id || (m.from && x?.wa_id === m.from)) ?? {};
@@ -117,8 +128,9 @@ async function saveStatus(db: D1Database, pnid: string, st: any) {
 async function saveMessage(env: Env, pnid: string, waUser: string, m: any, c: any, ctx?: ExecutionContext) {
   const db = env.DB;
   const media = m[m.type] && typeof m[m.type] === "object" ? m[m.type] : {};
+  const loc = m.type === "location" && Number.isFinite(Number(m.location?.latitude)) && Number.isFinite(Number(m.location?.longitude)) ? m.location : null;
   const text = m.type === "text" ? m.text?.body : m.type === "button" ? m.button?.text : m.type === "interactive"
-    ? (m.interactive?.button_reply?.title ?? m.interactive?.list_reply?.title) : sharedPhone(m) ? `Shared their phone number: +${sharedPhone(m)}` : media.caption;
+    ? (m.interactive?.button_reply?.title ?? m.interactive?.list_reply?.title) : sharedPhone(m) ? `Shared their phone number: +${sharedPhone(m)}` : loc ? locationText(loc) : media.caption;
   const body: string | null = typeof text === "string" && text ? text.slice(0, 8000) : null;
   const sentAt = /^\d+$/.test(m.timestamp ?? "") ? new Date(Number(m.timestamp) * 1000).toISOString() : new Date().toISOString();
   const phone = str(m.from) ?? str(c.wa_id) ?? null;
@@ -138,11 +150,11 @@ async function saveMessage(env: Env, pnid: string, waUser: string, m: any, c: an
       .bind(pnid, waUser, phone, str(c.profile?.name) ?? null, str(c.profile?.username) ?? null),
   ];
   stmts.push(
-    db.prepare(`INSERT INTO messages (contact_id, phone_number_id, wa_message_id, direction, type, body, media_id, media_mime, media_filename, sent_at, raw_json)
-      SELECT id, ?1, ?2, 'in', ?3, ?4, ?5, ?6, ?7, ?8, ?9 FROM (${contactSql}) WHERE true
+    db.prepare(`INSERT INTO messages (contact_id, phone_number_id, wa_message_id, direction, type, body, media_id, media_mime, media_filename, sent_at, raw_json, reply_to_wa_id, latitude, longitude)
+      SELECT id, ?1, ?2, 'in', ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?11, ?12, ?13 FROM (${contactSql}) WHERE true
       ON CONFLICT(phone_number_id, wa_message_id) DO NOTHING`)
       .bind(pnid, m.id, String(m.type ?? "unknown").slice(0, 30), body, str(media.id) ?? null, str(media.mime_type) ?? null,
-        str(media.filename) ?? null, sentAt, JSON.stringify(m).slice(0, 20000), key),
+        str(media.filename) ?? null, sentAt, JSON.stringify(m).slice(0, 20000), key, str(m.context?.id) ?? null, loc ? Number(loc.latitude) : null, loc ? Number(loc.longitude) : null),
     db.prepare(`UPDATE contacts SET last_message_at = MAX(COALESCE(last_message_at, ''), ?3), last_inbound_at = MAX(COALESCE(last_inbound_at, ''), ?3), closed = 0, snoozed_until = NULL,
         opted_out = COALESCE(?4, opted_out), opted_in = CASE WHEN ?4 = 1 THEN 0 ELSE opted_in END
       WHERE id = (${contactSql.replace("?10", "?2")}) RETURNING id`).bind(pnid, key, sentAt, optOut),

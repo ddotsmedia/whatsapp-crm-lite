@@ -140,7 +140,7 @@ export class AppApiController {
     const user = await currentUser(r, this.env);
     if (!user) return sendWebResponse(res, json({ error: "unauthorized" }, 401));
     const out = await adminApi(r, this.env, user, new URL(r.url).pathname.slice(5).split("/").filter(Boolean), ctx);
-    if (r.method !== "GET" && out.status < 400) bus.emit("inbox", { type: "change" });
+    if (r.method !== "GET" && out.status < 400 && !r.url.endsWith("/typing")) bus.emit("inbox", { type: "change" });
     await sendWebResponse(res, out);
   }
 }

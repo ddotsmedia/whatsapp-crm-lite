@@ -1,3 +1,4 @@
+import { saveReaction } from "./chat.js";
 import { Env } from "./env.js";
 
 /**
@@ -17,6 +18,7 @@ async function contactFor(env: Env, pnid: string, wa: string, name?: string | nu
 }
 
 async function save(env: Env, pnid: string, contactId: number, m: any, dir: "in" | "out", origin: string) {
+  if (m?.type === "reaction") { await saveReaction(env, pnid, m, dir); return 1; }
   const at = m.timestamp ? new Date(Number(m.timestamp) * 1000).toISOString().replace("T", " ").slice(0, 19) : null;
   const r = await env.DB.prepare(`INSERT OR IGNORE INTO messages (contact_id, phone_number_id, wa_message_id, direction, type, body, status, origin, sent_at, created_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, CURRENT_TIMESTAMP))`)

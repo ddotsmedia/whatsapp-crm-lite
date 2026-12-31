@@ -1,3 +1,4 @@
+import { tokenFor } from "../numbers.js";
 import { cfg } from "./config.js";
 import { storage } from "./storage.js";
 import { ocr, transcribe } from "./ai.js";
@@ -8,9 +9,9 @@ import { counters } from "./metrics.js";
 /** Background processing of inbound attachments: archive to storage, transcribe voice notes, OCR images. Each step has its own flag. */
 export function setupEnrich(env: any) {
   register("enrich", async () => {
-    const token = env.WHATSAPP_ACCESS_TOKEN;
-    const rows = (await env.DB.prepare(`SELECT id, media_id, media_mime, type FROM messages WHERE direction = 'in' AND media_id IS NOT NULL AND enriched_at IS NULL ORDER BY id LIMIT 10`).all()).results as any[];
+    const rows = (await env.DB.prepare(`SELECT id, phone_number_id, media_id, media_mime, type FROM messages WHERE direction = 'in' AND media_id IS NOT NULL AND enriched_at IS NULL ORDER BY id LIMIT 10`).all()).results as any[];
     for (const m of rows) {
+      const token = await tokenFor(env, m.phone_number_id);
       const set: Record<string, string | null> = {};
       const audio = /^audio\//.test(m.media_mime ?? "") || m.type === "audio", image = /^image\//.test(m.media_mime ?? "");
       if (token && (cfg.mediaArchive || (audio && cfg.transcribe) || (image && cfg.ocr))) {

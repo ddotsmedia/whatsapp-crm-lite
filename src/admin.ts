@@ -6,7 +6,7 @@ import { sendToContact, inWindow } from "./send.js";
 import { emit, integrationsApi } from "./connectors.js";
 import { extraApi } from "./extra.js";
 import { autoApi } from "./auto.js";
-import { numbers, numbersApi } from "./numbers.js";
+import { numbers, numbersApi, tokenFor } from "./numbers.js";
 import { workspacesApi } from "./workspaces.js";
 import { qualifyApi } from "./qualify.js";
 import { analyticsApi } from "./analytics.js";
@@ -17,6 +17,8 @@ import { catalogApi } from "./catalog.js";
 import { voiceAgentApi } from "./voiceagent.js";
 import { closeBlocked, productivityApi, saveMentions } from "./productivity.js";
 import { clearResetSql } from "./totp.js";
+import { chatApi, markRead } from "./chat.js";
+import { setupApi } from "./setup.js";
 import { accountApi } from "./account.js";
 import { customFields, sendCsat } from "./engage.js";
 import { growthApi, slaMinutes } from "./growth.js";
@@ -33,7 +35,7 @@ import { kommoApi } from "./kommo.js";
 const CONTACT_FIELDS = ["name", "email", "company", "notes", "stage", "assigned_to", "blocked", "closed", "follow_up_at", "opted_in", "deal_value"] as const;
 
 export async function adminApi(req: Request, env: Env, user: User, path: string[], ctx: ExecutionContext): Promise<Response> {
-  const handled = (await accountApi(req, env, user, path)) ?? (await productivityApi(req, env, user, path, ctx)) ?? (await voiceAgentApi(req, env, user, path)) ?? (await catalogApi(req, env, user, path, ctx)) ?? (await scoringApi(req, env, user, path)) ?? (await translateApi(req, env, user, path)) ?? (await callingApi(req, env, user, path)) ?? (await analyticsApi(req, env, user, path)) ?? (await qualifyApi(req, env, user, path, ctx)) ?? (await workspacesApi(req, env, user, path)) ?? (await numbersApi(req, env, user, path)) ?? (await kommoApi(req, env, user, path, ctx)) ?? (await sleekApi(req, env, user, path, ctx)) ?? (await whapiApi(req, env, user, path)) ?? (await watiApi(req, env, user, path, ctx)) ?? (await respondApi(req, env, user, path, ctx)) ?? (await round7Api(req, env, user, path, ctx)) ?? (await jobsApi(req, env, user, path, ctx)) ?? (await workApi(req, env, user, path, ctx)) ?? (await reportsApi(req, env, user, path)) ?? (await growthApi(req, env, user, path)) ?? (await autoApi(req, env, user, path, ctx)) ?? (await integrationsApi(req, env, user, path, ctx)) ?? (await extraApi(req, env, user, path, ctx));
+  const handled = (await accountApi(req, env, user, path)) ?? (await chatApi(req, env, user, path, ctx)) ?? (await setupApi(req, env, user, path)) ?? (await productivityApi(req, env, user, path, ctx)) ?? (await voiceAgentApi(req, env, user, path)) ?? (await catalogApi(req, env, user, path, ctx)) ?? (await scoringApi(req, env, user, path)) ?? (await translateApi(req, env, user, path)) ?? (await callingApi(req, env, user, path)) ?? (await analyticsApi(req, env, user, path)) ?? (await qualifyApi(req, env, user, path, ctx)) ?? (await workspacesApi(req, env, user, path)) ?? (await numbersApi(req, env, user, path)) ?? (await kommoApi(req, env, user, path, ctx)) ?? (await sleekApi(req, env, user, path, ctx)) ?? (await whapiApi(req, env, user, path)) ?? (await watiApi(req, env, user, path, ctx)) ?? (await respondApi(req, env, user, path, ctx)) ?? (await round7Api(req, env, user, path, ctx)) ?? (await jobsApi(req, env, user, path, ctx)) ?? (await workApi(req, env, user, path, ctx)) ?? (await reportsApi(req, env, user, path)) ?? (await growthApi(req, env, user, path)) ?? (await autoApi(req, env, user, path, ctx)) ?? (await integrationsApi(req, env, user, path, ctx)) ?? (await extraApi(req, env, user, path, ctx));
   if (handled) return handled;
   const db = env.DB, M = req.method, isAdmin = user.role === "admin";
   const [res, idStr, sub, subId] = path;
@@ -42,7 +44,7 @@ export async function adminApi(req: Request, env: Env, user: User, path: string[
   const stages = list(env.STAGES || "new,qualified,customer,lost");
 
   if (res === "me" && M === "GET") {
-    const users = await db.prepare("SELECT id, email, role, disabled, pending, totp_enabled FROM admin_users WHERE expires_at IS NULL OR expires_at > datetime('now') ORDER BY pending DESC, email").all();
+    const users = await db.prepare("SELECT id, email, role, disabled, pending, totp_enabled, available, max_open FROM admin_users WHERE expires_at IS NULL OR expires_at > datetime('now') ORDER BY pending DESC, email").all();
     const tags = await db.prepare("SELECT id, name, color FROM tags ORDER BY name").all();
     return json({ ...user, stages, users: users.results, tags: tags.results, numbers: (await numbers(env)).map(({ id, label }) => ({ id, label })), custom_fields: await customFields(env), sla_minutes: await slaMinutes(env) });
   }
@@ -85,13 +87,16 @@ export async function adminApi(req: Request, env: Env, user: User, path: string[
     if (!c) return json({ error: "not_found" }, 404);
 
     if (!sub && M === "GET") {
-      const msgs = await db.prepare(`SELECT id, direction, type, body, origin, translation, media_id IS NOT NULL AS has_media, transcript, ocr_text, media_mime, media_filename, status, error, sent_at,
+      const msgs = await db.prepare(`SELECT id, direction, type, body, origin, translation, media_id IS NOT NULL AS has_media, transcript, ocr_text, media_mime, media_filename, status, error, sent_at, wa_message_id, reply_to_wa_id, reaction_in, reaction_out, latitude, longitude,
           (SELECT email FROM admin_users u WHERE u.id = sent_by) AS sent_by
         FROM (SELECT * FROM messages WHERE contact_id = ? ORDER BY id DESC LIMIT 200) ORDER BY id`).bind(id).all<any>();
       const tags = await db.prepare("SELECT tag_id FROM contact_tags WHERE contact_id = ?").bind(id).all<any>();
       const act = await db.prepare("SELECT user_email, action, detail, created_at FROM activity WHERE contact_id = ? ORDER BY id DESC LIMIT 50").bind(id).all();
       const last = msgs.results.at(-1)?.id ?? 0;
-      if (last > c.last_read_message_id) await db.prepare("UPDATE contacts SET last_read_message_id = MAX(last_read_message_id, ?) WHERE id = ?").bind(last, id).run();
+      if (last > c.last_read_message_id) {
+        await db.prepare("UPDATE contacts SET last_read_message_id = MAX(last_read_message_id, ?) WHERE id = ?").bind(last, id).run();
+        if (msgs.results.some((m) => m.direction === "in" && m.id > c.last_read_message_id)) ctx.waitUntil(markRead(env, id)); // blue ticks
+      }
       const notes = await db.prepare("SELECT id, user_email, body, created_at FROM internal_notes WHERE contact_id = ? ORDER BY id DESC LIMIT 100").bind(id).all();
       const csat = await db.prepare("SELECT rating, created_at FROM csat WHERE contact_id = ? ORDER BY id DESC LIMIT 5").bind(id).all();
       return json({ contact: c, notes: notes.results, csat: csat.results, window_open: inWindow(c), messages: msgs.results, tag_ids: tags.results.map((t) => t.tag_id), activity: act.results });
@@ -128,7 +133,7 @@ export async function adminApi(req: Request, env: Env, user: User, path: string[
 
     if (sub === "messages" && M === "POST") {
       const b = await body();
-      const out = b.template_id ? { template_id: Number(b.template_id), params: b.params } : b.ask_phone ? { ask_phone: String(b.text ?? "") } : Array.isArray(b.options) && b.options.length ? { interactive: b.text, options: b.options } : { text: b.text };
+      const out = b.template_id ? { template_id: Number(b.template_id), params: b.params } : b.ask_phone ? { ask_phone: String(b.text ?? "") } : Array.isArray(b.options) && b.options.length ? { interactive: b.text, options: b.options, reply_to: Number(b.reply_to) || undefined } : { text: b.text, reply_to: Number(b.reply_to) || undefined };
       const r = await sendToContact(env, id, out, { userId: user.id, label: user.email }, undefined, ctx);
       return json(r, r.ok ? 200 : 422);
     }
@@ -208,12 +213,13 @@ const log = (db: D1Database, contactId: number, user: User, action: string, deta
 
 /** Streams an attachment from Meta's media API to a signed-in user. Nothing is stored or made public. */
 export async function media(env: Env, messageId: number): Promise<Response> {
-  const m = await env.DB.prepare("SELECT media_id, media_key, media_mime FROM messages WHERE id = ?").bind(messageId).first<{ media_id: string; media_key: string | null; media_mime: string | null }>();
+  const m = await env.DB.prepare("SELECT media_id, media_key, media_mime, phone_number_id FROM messages WHERE id = ?").bind(messageId).first<{ media_id: string; phone_number_id: string; media_key: string | null; media_mime: string | null }>();
   if (!m?.media_id) return json({ error: "no_media" }, 404);
   const stored = m.media_key ? await storage().get(m.media_key) : null; // archived copy (MEDIA_ARCHIVE=1)
   if (stored) return mediaResponse(new Uint8Array(stored), m.media_mime ?? "");
-  if (!env.WHATSAPP_ACCESS_TOKEN) return json({ error: "WHATSAPP_ACCESS_TOKEN not configured" }, 501);
-  const auth = { authorization: `Bearer ${env.WHATSAPP_ACCESS_TOKEN}` };
+  const token = await tokenFor(env, m.phone_number_id);
+  if (!token) return json({ error: "WHATSAPP_ACCESS_TOKEN not configured" }, 501);
+  const auth = { authorization: `Bearer ${token}` };
   const meta = (await (await fetch(`https://graph.facebook.com/${env.GRAPH_API_VERSION}/${encodeURIComponent(m.media_id)}`, { headers: auth })).json()) as any;
   if (!meta?.url) return json({ error: "media_unavailable" }, 502);
   if (Number(meta.file_size ?? 0) > 20_000_000) return json({ error: "too_large" }, 413);

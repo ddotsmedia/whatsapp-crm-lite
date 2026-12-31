@@ -155,8 +155,9 @@ async function openContact(id) {
   const c = d.contact;
   document.querySelectorAll(".conv").forEach((x) => x.classList.remove("sel"));
   const items = [...d.messages, ...d.notes.map((n) => ({ ...n, note: true, sent_at: n.created_at + "Z" }))].sort((a, b) => Date.parse(a.sent_at) - Date.parse(b.sent_at));
-  const msgs = el("div", { class: "msgs" }, items.map((m) => m.note ? el("div", { class: "bubble note" }, el("b", {}, "Internal note · " + m.user_email.split("@")[0]), el("div", {}, m.body), el("small", {}, when(m.sent_at))) : el("div", { class: "bubble " + m.direction },
-    m.has_media ? (/^image\//.test(m.media_mime) ? el("img", { class: "att", src: `/api/messages/${m.id}/media`, alt: "image" }) : el("a", { href: `/api/messages/${m.id}/media`, target: "_blank", rel: "noopener" }, "📎 " + (m.media_filename || m.media_mime))) : null,
+  const msgs = el("div", { class: "msgs" }, items.map((m) => m.note ? el("div", { class: "bubble note" }, el("b", {}, "Internal note · " + m.user_email.split("@")[0]), el("div", {}, m.body), el("small", {}, when(m.sent_at))) : el("div", { class: "bubble " + m.direction, id: "m" + m.id },
+    window.bubbleTop?.(m, d),
+    m.has_media ? (/^image\//.test(m.media_mime) ? el("img", { class: "att", src: `/api/messages/${m.id}/media`, alt: "image" }) : /^audio\//.test(m.media_mime) && window.audioPlayer ? window.audioPlayer(m) : el("a", { href: `/api/messages/${m.id}/media`, target: "_blank", rel: "noopener" }, "📎 " + (m.media_filename || m.media_mime))) : null,
     !m.has_media && m.media_filename ? el("div", {}, "📎 " + m.media_filename) : null,
     m.translation ? el("div", { class: "muted", style: "font-size:12px;border-top:1px dashed var(--line);margin-top:4px;padding-top:2px" }, (m.direction === "in" ? "🌐 " : "🌐 You wrote: ") + m.translation) : null,
     m.origin ? el("div", { class: "muted", style: "font-size:11px" }, m.origin === "phone" ? "📱 Sent from the WhatsApp Business app" : "🕘 Imported history") : null,
@@ -164,6 +165,7 @@ async function openContact(id) {
     m.ocr_text ? el("div", { class: "muted" }, "🔎 " + m.ocr_text) : null,
     m.body ? el("div", {}, m.body) : !m.has_media && !m.media_filename ? el("em", { class: "muted" }, `[${m.type}]`) : null,
     el("button", { class: "star" + (m.starred ? " on" : ""), title: m.starred ? "Unstar" : "Star", onclick: async () => { await send(`messages/${m.id}/star`, { starred: !m.starred }); openContact(id); } }, m.starred ? "★" : "☆"),
+    window.bubbleEnd?.(m, d),
     el("small", {}, new Date(m.sent_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }), m.sent_by ? " · " + m.sent_by.split("@")[0] : "", m.status === "simulated" ? " · simulated" : "", m.error ? " · " + m.error : "", m.direction === "out" ? tick(m.status) : null))));
   let lastDay = ""; [...msgs.children].forEach((b, i) => { const day = new Date(items[i].sent_at).toDateString(); if (day !== lastDay) { msgs.insertBefore(el("div", { class: "daysep" }, el("span", {}, day)), b); lastDay = day; } });
   $("#thread").replaceChildren(el("div", { class: "thead" }, avatar(c), el("div", {}, el("b", {}, c.name || c.phone || "@" + c.username), el("div", { class: "muted" }, c.phone ? "+" + c.phone : "phone hidden", !c.phone && (c.channel || "whatsapp") === "whatsapp" && d.window_open ? [" ", el("button", { title: "Sends a message with a button that shares their number", onclick: async () => { const r = await send(`contacts/${id}/messages`, { ask_phone: true }); r.ok ? openContact(id) : alertErr(r); } }, "📱 Ask for number")] : "", c.username ? " · @" + c.username : "", " · ", d.window_open ? "🟢 reply window open" : "⚪ window closed (templates only)"), el("div", { id: "viewing", class: "late" })),
@@ -217,7 +219,7 @@ function composer(id, d) {
   const later = el("input", { type: "datetime-local", title: "Send later (optional)", style: "width:auto" });
   const go = async (payload) => {
     const r = later.value ? await send(`contacts/${id}/schedule`, { ...payload, send_at: new Date(later.value).toISOString() }) : await send(`contacts/${id}/messages`, payload);
-    r.ok ? openContact(id) : (status.textContent = r.body.error || "Failed");
+    r.ok ? (window.replyDone?.(), openContact(id)) : (status.textContent = r.body.error || "Failed");
   };
   const upload = async (file) => {
     const fd = new FormData(); fd.append("file", file); fd.append("caption", box.querySelector("textarea")?.value || "");
@@ -235,7 +237,7 @@ function composer(id, d) {
       if (q) { e.preventDefault(); ta.value = ta.value.slice(0, ta.value.length - m[2].length - 1) + q.body.replaceAll("{{name}}", d.contact.name || ""); }
     } });
     const optsIn = el("input", { placeholder: "Buttons: Yes, No, Maybe (optional, up to 10)", style: "flex:1" });
-    const payload = () => { const o = optsIn.value.split(",").map((x) => x.trim()).filter(Boolean); return o.length ? { text: ta.value, options: o } : { text: ta.value }; };
+    const payload = () => { const o = optsIn.value.split(",").map((x) => x.trim()).filter(Boolean), q = window.replyTarget?.(id); return { text: ta.value, ...(o.length ? { options: o } : {}), ...(q ? { reply_to: q } : {}) }; };
     box.append(el("div", { class: "row" }, optsIn));
     box.append(ta, el("div", { class: "row" }, el("select", { style: "width:auto", onchange: (e) => { const q = me.quick.find((x) => x.id == e.target.value); if (q) ta.value += (ta.value ? "\n" : "") + q.body.replaceAll("{{name}}", d.contact.name || ""); e.target.value = ""; ta.focus(); } },
       opt("", "Quick reply…"), me.quick.map((q) => opt(q.id, q.title))),
@@ -272,7 +274,7 @@ async function poll() {
   if (me) renderNav();
   if ($("#list")) { loadList(); if (sel && !document.hidden) refreshThread(); }
 }
-async function refreshThread() { const t = $("#thread textarea"); if (!t || !t.value) openContact(sel); }
+async function refreshThread() { const t = $("#thread textarea"); if (window.chatBusy?.()) return; if (!t || !t.value) openContact(sel); }
 
 // ---------- Dashboard ----------
 const SERIES = { received: ["Received", "var(--accent)"], sent: ["Sent", "#f47230"] };

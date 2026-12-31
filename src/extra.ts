@@ -27,7 +27,7 @@ export async function getSettings(env: Env): Promise<Record<string, string>> {
   const { results } = await env.DB.prepare("SELECT key, value FROM settings").all<any>();
   return { away_enabled: "0", away_message: "Thanks for your message! We're currently closed and will reply during business hours.",
     hours_start: "09:00", hours_end: "18:00", work_days: "1,2,3,4,5,6", tz_offset_minutes: "240",
-    auto_assign: "0", assign_roles: "all", csat_enabled: "0", csat_question: "Thanks for contacting us! How did we do?", custom_fields: "", sla_minutes: "30", ...Object.fromEntries(results.map((r) => [r.key, r.value])) };
+    auto_assign: "0", assign_roles: "all", csat_enabled: "0", csat_question: "Thanks for contacting us! How did we do?", custom_fields: "", sla_minutes: "30", read_receipts: "1", autoclose_hours: "0", autoclose_message: "", biz_location: "", biz_name: "", biz_address: "", ...Object.fromEntries(results.map((r) => [r.key, r.value])) };
 }
 export function isOpen(s: Record<string, string>, now = new Date()) {
   const local = new Date(now.getTime() + Number(s.tz_offset_minutes || 0) * 60000);
@@ -96,7 +96,7 @@ export async function extraApi(req: Request, env: Env, user: User, path: string[
     if (M === "PUT") {
       if (!isAdmin) return json({ error: "forbidden" }, 403);
       const b = ((await req.json().catch(() => ({}))) ?? {}) as Record<string, any>;
-      const allowed = ["away_enabled", "away_message", "hours_start", "hours_end", "work_days", "tz_offset_minutes", "auto_assign", "assign_roles", "csat_enabled", "csat_question", "custom_fields", "sla_minutes", "job_intake_numbers", "job_ack_message"];
+      const allowed = ["away_enabled", "away_message", "hours_start", "hours_end", "work_days", "tz_offset_minutes", "auto_assign", "assign_roles", "csat_enabled", "csat_question", "custom_fields", "sla_minutes", "job_intake_numbers", "job_ack_message", "read_receipts", "autoclose_hours", "autoclose_message", "biz_location", "biz_name", "biz_address"];
       const stmts = allowed.filter((k) => k in b).map((k) => db.prepare("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(k, String(b[k]).slice(0, 1000)));
       if (stmts.length) await db.batch(stmts);
       return json({ ok: true });

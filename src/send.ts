@@ -7,7 +7,7 @@ import { sendTelegram } from "./respond.js";
 import { sendSocial } from "./wati.js";
 import { sendWebchat } from "./sleek.js";
 
-export type Outbound = { text: string } | { template_id: number; params?: string[] } | { media: File; caption?: string } | { interactive: string; options: string[]; ids?: string[] } | { form_id: number } | { ask_phone: string } | { products: string[]; names?: string[]; catalog_id: string; text: string; header?: string };
+export type Outbound = { text: string; reply_to?: number } | { template_id: number; params?: string[] } | { media: File; caption?: string; voice?: boolean; reply_to?: number } | { interactive: string; options: string[]; ids?: string[]; reply_to?: number } | { form_id: number } | { ask_phone: string } | { ask_location: string } | { location: { latitude: number; longitude: number; name?: string; address?: string } } | { products: string[]; names?: string[]; catalog_id: string; text: string; header?: string };
 export interface SendResult { ok: boolean; status: string; error?: string; id?: number }
 
 // WhatsApp Cloud API limits per media type.
@@ -25,6 +25,7 @@ export function address(c: { phone?: string | null; wa_user_id?: string | null }
   if (c.phone) return { to: c.phone };
   return /^[A-Z]{2}\.[A-Za-z0-9.]{1,140}$/.test(c.wa_user_id ?? "") ? { recipient: c.wa_user_id! } : null;
 }
+export const locationText = (l: any) => `📍 ${[l.name, l.address].filter((x) => typeof x === "string" && x.trim()).join(", ") || `${l.latitude}, ${l.longitude}`}`.slice(0, 1000);
 const safeName = (n: string) => (n || "file").replace(/[^\w.\- ]/g, "_").slice(0, 120);
 const WINDOW_MS = 24 * 3600 * 1000;
 export const inWindow = (c: { last_inbound_at?: string | null }) => !!c.last_inbound_at && Date.now() - Date.parse(c.last_inbound_at) < WINDOW_MS;
@@ -50,7 +51,7 @@ export async function sendToContact(env: Env, contactId: number, out: Outbound, 
   if (c.blocked) return { ok: false, status: "error", error: "Contact is blocked" };
   if (c.opted_out) return { ok: false, status: "error", error: "Contact opted out (replied STOP)" };
   let original: string | null = null;
-  if ("text" in out && by.userId) { const t = await translateOutbound(env, c, out.text); if (t) { original = out.text; out = { text: t }; } }
+  if ("text" in out && by.userId) { const t = await translateOutbound(env, c, out.text); if (t) { original = out.text; out = { ...out, text: t }; } }
   if (c.channel === "telegram") return sendTelegram(env, c, out, by, ctx);
   if (c.channel === "instagram" || c.channel === "messenger") return sendSocial(env, c, out, by, ctx);
   if (c.channel === "webchat") return sendWebchat(env, c, out, by, ctx);
@@ -68,6 +69,15 @@ export async function sendToContact(env: Env, contactId: number, out: Outbound, 
     const text = out.ask_phone.trim().slice(0, 1024) || "Could you share your phone number so we can help you better?";
     body = `${text}\n[Share phone number]`;
     payload = { type: "interactive", interactive: { type: "request_contact_info", body: { text }, action: { name: "request_contact_info" } } };
+  } else if ("ask_location" in out) { // a button that sends us the customer's location
+    if (!inWindow(c)) return { ok: false, status: "error", error: "Outside the 24-hour window: use a template" };
+    const text = String(out.ask_location || "").trim().slice(0, 1024) || "Please share your location with us.";
+    body = `${text}\n[Send location]`;
+    payload = { type: "interactive", interactive: { type: "location_request_message", body: { text }, action: { name: "send_location" } } };
+  } else if ("location" in out) {
+    if (!inWindow(c)) return { ok: false, status: "error", error: "Outside the 24-hour window: use a template" };
+    body = locationText(out.location);
+    payload = { type: "location", location: out.location };
   } else if ("media" in out) {
     file = out.media;
     if (!inWindow(c)) return { ok: false, status: "error", error: "Outside the 24-hour window: use a template" };
@@ -75,7 +85,7 @@ export async function sendToContact(env: Env, contactId: number, out: Outbound, 
     if (file.size > MEDIA_TYPES[file.type][1]) return { ok: false, status: "error", error: "File too large" };
     const kind = MEDIA_TYPES[file.type][0], caption = String(out.caption ?? "").slice(0, 1024);
     body = caption;
-    payload = { type: kind, [kind]: { ...(kind !== "audio" && caption ? { caption } : {}), ...(kind === "document" ? { filename: safeName(file.name) } : {}) } };
+    payload = { type: kind, [kind]: { ...(out.voice ? { voice: true } : {}), ...(kind !== "audio" && caption ? { caption } : {}), ...(kind === "document" ? { filename: safeName(file.name) } : {}) } };
   } else if ("products" in out) { // Meta catalog: one product, or a list (customers add to cart in WhatsApp)
     if (!inWindow(c)) return { ok: false, status: "error", error: "Outside the 24-hour window: use a template" };
     body = `${out.text}\n🛍️ ${(out.names ?? out.products).join(", ")}`.slice(0, 1024);
@@ -110,6 +120,10 @@ export async function sendToContact(env: Env, contactId: number, out: Outbound, 
       components: params.length ? [{ type: "body", parameters: params.map((text) => ({ type: "text", text })) }] : [] } };
   }
 
+  let quoted: string | null = null;
+  if ("reply_to" in out && out.reply_to) quoted = (await db.prepare("SELECT wa_message_id AS id FROM messages WHERE id = ? AND contact_id = ?").bind(Number(out.reply_to), c.id).first<any>())?.id ?? null;
+  if (quoted && !quoted.startsWith("sim.")) payload.context = { message_id: quoted };
+
   const u = await usage(env);
   if (broadcastId ? u.marketing >= u.marketing_limit : u.service >= u.service_limit)
     return { ok: false, status: "error", error: "Monthly sending limit reached" };
@@ -124,7 +138,7 @@ export async function sendToContact(env: Env, contactId: number, out: Outbound, 
     try {
       if (file) { // upload to Meta first, then send by media id
         const fd = new FormData();
-        fd.append("messaging_product", "whatsapp"); fd.append("type", file.type); fd.append("file", file, safeName(file.name));
+        fd.append("messaging_product", "whatsapp"); fd.append("type", "voice" in out && out.voice ? "audio/ogg; codecs=opus" : file.type); fd.append("file", file, safeName(file.name));
         const up = (await (await fetch(`https://graph.facebook.com/${env.GRAPH_API_VERSION}/${c.phone_number_id}/media`, { method: "POST", headers: { authorization: `Bearer ${token}` }, body: fd })).json()) as any;
         if (!up?.id) throw new Error(up?.error?.message ?? "media upload failed");
         payload[payload.type].id = up.id;
@@ -139,10 +153,10 @@ export async function sendToContact(env: Env, contactId: number, out: Outbound, 
       else { status = "failed"; error = String(j.error?.message ?? `HTTP ${r.status}`).slice(0, 300); }
     } catch (e) { status = "failed"; error = (e as Error).message.slice(0, 300); }
   }
-  const row = await db.prepare(`INSERT INTO messages (contact_id, phone_number_id, wa_message_id, direction, type, body, status, error, sent_by, broadcast_id, sent_at, media_id, media_mime, media_filename)
-    VALUES (?, ?, ?, 'out', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`)
+  const row = await db.prepare(`INSERT INTO messages (contact_id, phone_number_id, wa_message_id, direction, type, body, status, error, sent_by, broadcast_id, sent_at, media_id, media_mime, media_filename, reply_to_wa_id, latitude, longitude)
+    VALUES (?, ?, ?, 'out', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`)
     .bind(c.id, c.phone_number_id, waId, payload.type, body || null, status, error, by.userId ?? null, broadcastId ?? null, new Date().toISOString(),
-      file ? payload[payload.type].id ?? null : null, file?.type ?? null, file ? safeName(file.name) : null).first<{ id: number }>();
+      file ? payload[payload.type].id ?? null : null, file?.type ?? null, file ? safeName(file.name) : null, quoted, payload.location?.latitude ?? null, payload.location?.longitude ?? null).first<{ id: number }>();
   if (original) await db.prepare("UPDATE messages SET translation = ? WHERE id = ?").bind(original, row!.id).run();
   if (status !== "failed") await applyCost(env, row!.id, category, c.phone, c.phone_number_id);
   await db.prepare("UPDATE contacts SET last_message_at = ?, closed = 0 WHERE id = ?").bind(new Date().toISOString(), c.id).run();

@@ -105,3 +105,8 @@ a.btn { padding: 6px 12px; border: 1px solid var(--line); border-radius: 8px; te
 @media print{nav,.sidebar,.an-controls,aside{display:none!important}main,#app{margin:0!important;padding:0!important}}
 .an-controls button,.an-controls a{white-space:nowrap}
 .wa-callbar{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:1000;display:flex;gap:8px;align-items:center;padding:10px 14px;background:var(--surface);border:2px solid var(--brand);border-radius:12px;box-shadow:0 6px 24px #0003}
+.quote{border-left:3px solid var(--accent);background:color-mix(in srgb,var(--ink) 7%,transparent);border-radius:4px;padding:3px 8px;margin-bottom:4px;font-size:12px;cursor:pointer;white-space:normal}
+.bubble audio{display:block;max-width:240px;height:36px}.bubble .acts{margin-left:6px;opacity:0}.bubble:hover .acts,.acts:focus-within{opacity:1}.acts button,.reacts button{border:0;background:none;padding:0 4px;cursor:pointer;color:inherit}
+.reacts{display:inline-flex;gap:2px;background:var(--surface);border-radius:10px;padding:1px 6px;box-shadow:var(--shadow)}@media(hover:none){.bubble .acts{opacity:.7}}
+.chatbar{flex-wrap:wrap;margin-top:6px}.chatbar button{white-space:nowrap}
+.composer .row{flex-wrap:wrap}

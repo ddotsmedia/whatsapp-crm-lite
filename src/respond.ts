@@ -1,3 +1,4 @@
+import { leastBusy } from "./engage.js";
 import { closeBlocked } from "./productivity.js";
 import { scoreOnClose } from "./scoring.js";
 import { Env, json, list } from "./env.js";
@@ -94,15 +95,11 @@ export async function agentReply(env: Env, contactId: number, body: string | nul
 }
 
 // ---------- 3. Teams, routing, closing categories ----------
-async function leastBusy(env: Env, teamId: number) {
-  return (await env.DB.prepare(`SELECT u.id FROM team_members tm JOIN admin_users u ON u.id = tm.user_id AND u.disabled = 0 WHERE tm.team_id = ?
-    ORDER BY (SELECT COUNT(*) FROM contacts c WHERE c.assigned_to = u.id AND c.closed = 0), u.id LIMIT 1`).bind(teamId).first<{ id: number }>())?.id ?? null;
-}
 /** Puts a contact in a team (by id or name) and assigns its least-busy member. */
 export async function assignTeam(env: Env, contactId: number, team: number | string) {
   const t = await env.DB.prepare("SELECT id FROM teams WHERE id = ? OR name = ? COLLATE NOCASE").bind(Number(team) || 0, String(team)).first<{ id: number }>();
   if (!t) return false;
-  await env.DB.prepare("UPDATE contacts SET team_id = ?, assigned_to = ? WHERE id = ?").bind(t.id, await leastBusy(env, t.id), contactId).run();
+  await env.DB.prepare("UPDATE contacts SET team_id = ?1, assigned_to = ?2, waiting_assign = (?2 IS NULL) WHERE id = ?3").bind(t.id, await leastBusy(env, t.id), contactId).run();
   return true;
 }
 /** Team routing for a new inbound message: keep the current team, else match team keywords, else the default team. False when no teams exist. */
@@ -115,7 +112,7 @@ export async function teamRoute(env: Env, contactId: number, body: string | null
   const team = c.team_id ?? teams.find((t) => list(t.keywords).some((k) => text.includes(k.toLowerCase())))?.id ?? teams.find((t) => t.is_default)?.id;
   if (!team) return false;
   const assignee = c.assigned_to ?? (await leastBusy(env, team));
-  await env.DB.prepare("UPDATE contacts SET team_id = ?, assigned_to = ? WHERE id = ?").bind(team, assignee, contactId).run();
+  await env.DB.prepare("UPDATE contacts SET team_id = ?1, assigned_to = ?2, waiting_assign = (?2 IS NULL) WHERE id = ?3").bind(team, assignee, contactId).run();
   return true;
 }
 

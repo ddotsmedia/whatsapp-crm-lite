@@ -1,3 +1,4 @@
+import { wabaTokens } from "./setup.js";
 import { numbers } from "./numbers.js";
 import { handleCallEvent } from "./calling.js";
 import webpush from "web-push";
@@ -245,11 +246,12 @@ export async function round7Api(req: Request, env: Env, user: User, path: string
 
   if (res === "templates" && M === "POST") { // POST templates/sync
     const deny = admin(); if (deny) return deny;
-    const waba = list(env.ALLOWED_WABA_IDS)[0];
-    if (!env.WHATSAPP_ACCESS_TOKEN || !waba) return json({ error: "Set WHATSAPP_ACCESS_TOKEN and ALLOWED_WABA_IDS to sync templates from Meta" }, 400);
-    let url = `https://graph.facebook.com/${env.GRAPH_API_VERSION}/${waba}/message_templates?fields=id,name,language,status,category,components,rejected_reason&limit=100`, n = 0;
+    const accounts = await wabaTokens(env); let n = 0;
+    if (!accounts.length) return json({ error: "Add an access token and WABA ID (WhatsApp numbers page, or WHATSAPP_ACCESS_TOKEN and ALLOWED_WABA_IDS) to sync templates from Meta" }, 400);
+    for (const { waba, token } of accounts) {
+    let url = `https://graph.facebook.com/${env.GRAPH_API_VERSION}/${waba}/message_templates?fields=id,name,language,status,category,components,rejected_reason&limit=100`;
     for (let page = 0; url && page < 10; page++) { // read-only: listing templates costs nothing
-      const r = (await (await fetch(url, { headers: { authorization: `Bearer ${env.WHATSAPP_ACCESS_TOKEN}` }, signal: AbortSignal.timeout(15000) })).json()) as any;
+      const r = (await (await fetch(url, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(15000) })).json()) as any;
       if (!Array.isArray(r?.data)) return json({ error: r?.error?.message ?? "Meta request failed" }, 502);
       for (const t of r.data) {
         const cat = String(t.category ?? "").toLowerCase(), body = t.components?.find((c: any) => c.type === "BODY")?.text ?? "";
@@ -259,6 +261,7 @@ export async function round7Api(req: Request, env: Env, user: User, path: string
         n++;
       }
       url = r.paging?.next ?? "";
+    }
     }
     return json({ ok: true, synced: n });
   }

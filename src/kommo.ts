@@ -149,7 +149,7 @@ export async function bookingPage(req: Request, env: Env, slug: string, ctx?: Ex
   const d = Object.fromEntries(new URLSearchParams(await req.text())) as Record<string, string>;
   if (d.website) return page(p.title, "<p>Thanks!</p>");
   if (!(await freeSlots(env, p)).includes(d.slot)) return page(p.title, `<p>That time is no longer free.</p><p><a href="">Pick another</a></p>`);
-  const r = await upsertContact(env, { phone: d.phone, name: s(d.name, 100) }, `booking:${p.slug}`, ctx);
+  const r = await upsertContact(env, { phone: d.phone, name: s(d.name, 100) }, `booking:${p.slug}`, ctx, true);
   if ("error" in r) return page(p.title, `<p>${esc(r.error)}</p><p><a href="">Back</a></p>`);
   const db = env.DB;
   await db.prepare("INSERT INTO appointments (contact_id, title, starts_at, minutes, assigned_to, created_by) VALUES (?, ?, ?, ?, ?, ?)")

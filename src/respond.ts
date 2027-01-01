@@ -1,3 +1,4 @@
+import { safeFetch } from "./net.js";
 import { leastBusy } from "./engage.js";
 import { closeBlocked } from "./productivity.js";
 import { scoreOnClose } from "./scoring.js";
@@ -239,7 +240,7 @@ async function httpStep(env: Env, st: Step, c: any, data: unknown) {
   if (!/^https?:\/\//.test(String(st.url ?? ""))) return "bad url";
   if (!on(env.WORKFLOW_HTTP_ENABLED)) return "skipped (WORKFLOW_HTTP_ENABLED is off)";
   try {
-    const r = await fetch(st.url, { method: st.method === "GET" ? "GET" : "POST", headers: { "content-type": "application/json" }, signal: AbortSignal.timeout(10_000),
+    const r = await safeFetch(st.url, { method: st.method === "GET" ? "GET" : "POST", headers: { "content-type": "application/json" }, signal: AbortSignal.timeout(10_000),
       body: st.method === "GET" ? undefined : JSON.stringify({ contact: { id: c.id, name: c.name, phone: c.phone, email: c.email, stage: c.stage }, data }) });
     return `HTTP ${r.status}`;
   } catch (e) { return "error: " + (e as Error).message.slice(0, 100); }
@@ -378,7 +379,7 @@ export async function respondApi(req: Request, env: Env, user: User, path: strin
       if (!on(env.KB_URL_IMPORT)) return json({ error: "URL import is off. Set KB_URL_IMPORT=1, or paste the text instead." }, 501);
       const url = String((await b()).url ?? "");
       if (!/^https?:\/\//.test(url)) return json({ error: "bad url" }, 400);
-      const html = await (await fetch(url, { signal: AbortSignal.timeout(15_000) })).text();
+      const html = await (await safeFetch(url, { method: "GET", signal: AbortSignal.timeout(15_000) })).text();
       const title = s(html.match(/<title[^>]*>([^<]*)/i)?.[1]?.trim(), 200) ?? url;
       const text = html.replace(/<(script|style)[\s\S]*?<\/\1>/gi, " ").replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(/\s+/g, " ").trim().slice(0, 20000);
       return json(await db.prepare("INSERT INTO kb_articles (title, body, source_url) VALUES (?, ?, ?) RETURNING *").bind(title, text, url).first());

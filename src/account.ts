@@ -59,7 +59,7 @@ export async function accountApi(req: Request, env: Env, user: User, path: strin
 export async function tempLogin(req: Request, env: Env, token: string): Promise<Response> {
   const db = env.DB, bad = () => new Response("This temporary login link is invalid, already used, expired or revoked.", { status: 410, headers: { "content-type": "text/plain; charset=utf-8" } });
   if (!/^[a-f0-9]{64}$/.test(token)) return bad();
-  const ip = (req.headers.get("x-forwarded-for") ?? "").split(",")[0].trim().slice(0, 60) || null;
+  const ip = (req.headers.get("x-client-ip") ?? "").slice(0, 60) || null;
   const t = await db.prepare(`UPDATE temp_logins SET used_at = datetime('now'), used_ip = ? WHERE token_hash = ? AND used_at IS NULL AND revoked_at IS NULL AND expires_at > datetime('now') RETURNING id, user_id`)
     .bind(ip, await sha256(token)).first<{ id: number; user_id: number }>();
   if (!t) return bad();

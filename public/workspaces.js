@@ -3,9 +3,23 @@
 PAGES.splice(PAGES.findIndex((p) => p[0] === "settings"), 0, ["workspaces", "🏢", "Workspaces"]);
 async function workspaces() {
   const d = (await api("workspaces")).body || { items: [] };
-  const sw = async (slug) => { const r = await send(`workspaces/${slug || "main"}/switch`); r.ok ? location.assign("/admin/") : alertErr(r); };
+  const MSG = { code_invalid: "That code is wrong or already used.", too_many_codes: "Too many wrong codes. Try again in 15 minutes." };
+  const ask = el("div", {});
+  const sw = async (slug, proof) => {
+    const r = await api(`workspaces/${slug || "main"}/switch`, { method: "POST", body: JSON.stringify(proof ?? {}), keep401: true });
+    if (r.ok) return location.assign("/admin/");
+    const pw = r.body.error === "password_required", code = r.body.error === "code_required" || (pw && r.body.need_code);
+    if (!pw && !code) return toast(MSG[r.body.error] || r.body.error || "Could not switch", true);
+    ask.replaceChildren(el("form", { class: "card row", onsubmit: (e) => { e.preventDefault(); sw(slug, { ...proof, ...Object.fromEntries(new FormData(e.target)) }); } },
+      el("p", {}, `Confirm it's you to open ${slug || "Main"}.`),
+      pw ? el("input", { name: "password", type: "password", placeholder: "Your password in that workspace", autocomplete: "current-password", required: true }) : null,
+      code ? el("input", { name: "code", placeholder: "Two-factor code for that workspace", autocomplete: "one-time-code", required: true }) : null,
+      el("button", { class: "primary" }, "Switch")));
+    ask.querySelector("input").focus();
+  };
   app.replaceChildren(el("h1", {}, "Workspaces"),
     el("p", { class: "muted" }, "Each workspace is a separate CRM with its own chats, contacts, team, WhatsApp numbers and settings. Add people to a workspace from its own team settings, using the same email. Public links for a workspace start with /w/<short name>/."),
+    ask,
     d.can_create ? el("form", { class: "card row", onsubmit: async (e) => { e.preventDefault(); const r = await send("workspaces", Object.fromEntries(new FormData(e.target))); r.ok ? (toast("Workspace created"), workspaces()) : alertErr(r); } },
       el("input", { name: "name", placeholder: "Workspace name, e.g. Dubai branch", required: true }), el("input", { name: "slug", placeholder: "Short name (optional)" }), el("button", { class: "primary" }, "Create workspace")) : null,
     el("table", {}, el("tr", {}, ["Workspace", "Short name", "Your role", ""].map((h) => el("th", {}, h))),

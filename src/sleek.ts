@@ -90,7 +90,7 @@ export async function leadForm(req: Request, env: Env, slug: string, ctx?: Execu
   if (req.method !== "POST") return new Response("Method not allowed", { status: 405 });
   const d = Object.fromEntries(new URLSearchParams(await req.text())) as Record<string, string>;
   if (d.website) return page(f.title, `<p>${esc(f.thank_you || "Thanks!")}</p>`); // honeypot
-  const r = await upsertContact(env, { phone: d.phone, name: s(d.name, 100), email: s(d.email, 200) }, `form:${f.slug}`, ctx);
+  const r = await upsertContact(env, { phone: d.phone, name: s(d.name, 100), email: s(d.email, 200) }, `form:${f.slug}`, ctx, true);
   if ("error" in r) return page(f.title, `<p>${esc(r.error)}</p><p><a href="">Back</a></p>`);
   const db = env.DB;
   await db.batch([

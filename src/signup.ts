@@ -69,6 +69,7 @@ export async function signup(req: Request, env: Env): Promise<Response> {
   const { email, password } = (await req.json().catch(() => ({}))) as any;
   if (typeof email !== "string" || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()) || email.length > 200) return json({ error: "Enter a valid email address" }, 400);
   if (typeof password !== "string" || password.length < 12 || password.length > 200) return json({ error: "Password must be at least 12 characters" }, 400);
+  if ((await env.DB.prepare("SELECT COUNT(*) AS n FROM admin_users WHERE pending = 1").first<{ n: number }>())!.n >= 500) return json({ error: "Sign-up is busy. Please try again later." }, 429);
   await env.DB.prepare("INSERT INTO admin_users (email, password_hash, role, disabled, pending) VALUES (?, ?, 'reviewer', 1, 1) ON CONFLICT(email) DO NOTHING")
     .bind(email.trim().toLowerCase(), await hashPassword(password)).run();
   return json({ ok: true, pending: true });
@@ -121,6 +122,8 @@ export async function finish(env: Env, provider: string, id: Identity): Promise<
     const existing = await db.prepare("SELECT id, disabled, pending FROM admin_users WHERE email = ?").bind(id.email).first<U>();
     if (existing && !id.verified) return back("?signin=error&reason=email_in_use");
     if (!existing && !signupEnabled(env)) return back("?signin=error&reason=signup_disabled");
+    // Whoever typed this email at sign-up never proved they own it, so their password must not survive the owner signing in.
+    if (existing?.pending) await db.prepare("UPDATE admin_users SET password_hash = ? WHERE id = ? AND pending = 1").bind(`oauth$${randomToken()}`, existing.id).run();
     u = existing ?? await db.prepare("INSERT INTO admin_users (email, password_hash, role, disabled, pending) VALUES (?, ?, 'reviewer', 1, 1) RETURNING id, disabled, pending")
       .bind(id.email, `oauth$${randomToken()}`).first<U>();
     await db.prepare("INSERT OR IGNORE INTO oauth_identities (provider, subject, user_id) VALUES (?, ?, ?)").bind(provider, id.subject, u!.id).run();

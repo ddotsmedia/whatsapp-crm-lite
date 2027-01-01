@@ -26,6 +26,9 @@ export class RealtimeGateway implements OnGatewayInit, OnGatewayConnection, OnGa
     if (!user) { s.disconnect(true); return; }
     const room = "team:" + (slug && env !== this.env ? slug : "");
     s.join(room);
+    // A disabled or expired account loses its live connection too.
+    const check = setInterval(async () => { if (!(await currentUser(req, env).catch(() => null))) s.disconnect(true); }, 60_000);
+    s.on("disconnect", () => clearInterval(check));
     this.viewing.set(s.id, { email: user.email, contact: null, room });
     s.emit("presence", this.presence(room));
     this.log.debug(`connected ${user.email}`);

@@ -92,7 +92,8 @@ export async function extraApi(req: Request, env: Env, user: User, path: string[
   }
 
   if (res === "settings") {
-    if (M === "GET") return json(await getSettings(env));
+    // Internal rows (push signing key, contact links) stay on the server.
+    if (M === "GET") return json(Object.fromEntries(Object.entries(await getSettings(env)).filter(([k]) => !/^(vapid$|alias:|agent_off:|hs:)/.test(k))));
     if (M === "PUT") {
       if (!isAdmin) return json({ error: "forbidden" }, 403);
       const b = ((await req.json().catch(() => ({}))) ?? {}) as Record<string, any>;

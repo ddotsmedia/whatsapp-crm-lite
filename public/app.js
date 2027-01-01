@@ -9,7 +9,7 @@ let me = null, sel = null, lastUnread = -1, filters = { ...defaults };
 async function api(path, opts = {}) {
   const r = await fetch("/api/" + path, { ...opts, headers: { "content-type": "application/json" }, credentials: "same-origin" });
   const body = await r.json().catch(() => ({}));
-  if (r.status === 401 && path !== "login") { showLogin(); throw new Error("signed out"); }
+  if (r.status === 401 && path !== "login" && !opts.keep401) { showLogin(); throw new Error("signed out"); }
   return { ok: r.ok, status: r.status, body };
 }
 const send = (p, data, method = "POST") => api(p, { method, body: JSON.stringify(data ?? {}) });
@@ -88,7 +88,7 @@ function showLogin() {
     if (r.ok) return start();
     if (r.body.error === "code_required") return askCode();
     if (r.body.error === "challenge_expired") { showLogin(); return ($(".err").textContent = "Sign-in expired. Please sign in again."); }
-    err.textContent = { pending_approval: "Your account is waiting for an admin to approve it.", code_invalid: "That code is wrong or already used.", too_many_codes: "Too many wrong codes. Try again in 15 minutes." }[r.body.error] || "Sign-in failed";
+    err.textContent = { pending_approval: "Your account is waiting for an admin to approve it.", code_invalid: "That code is wrong or already used.", too_many_codes: "Too many wrong codes. Try again in 15 minutes.", too_many_attempts: "Too many wrong passwords. Try again in 15 minutes." }[r.body.error] || "Sign-in failed";
   };
 }
 async function loadMe() { const keep = me && { quick: me.quick, templates: me.templates, sequences: me.sequences }; me = { ...keep, ...(await api("me")).body }; }

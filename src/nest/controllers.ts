@@ -3,7 +3,7 @@ import { All, Controller, Get, Inject, Post, Req, Res } from "@nestjs/common";
 import { Throttle } from "@nestjs/throttler";
 import type { Request as ExReq, Response as ExRes } from "express";
 import { ENV, ctx } from "./env.provider.js";
-import { toWebRequest, sendWebResponse } from "./bridge.js";
+import { STAFF_BODY, headRequest, toWebRequest, sendWebResponse } from "./bridge.js";
 import { handleWebhook } from "../webhook.js";
 import { currentUser, login, logout } from "../auth.js";
 import { allProviders, oauth, signup, signupEnabled } from "../signup.js";
@@ -134,11 +134,11 @@ export class AppApiController {
   /** Team app API (session cookie auth). */
   @All("*path")
   async api(@Req() req: ExReq, @Res() res: ExRes) {
-    runDue(this.env, ctx);
-    const r = await toWebRequest(req);
-    if (!csrfOk(r)) return sendWebResponse(res, json({ error: "json_required" }, 415));
-    const user = await currentUser(r, this.env);
+    const user = await currentUser(headRequest(req), this.env); // before reading the body: only staff may send large ones
     if (!user) return sendWebResponse(res, json({ error: "unauthorized" }, 401));
+    runDue(this.env, ctx);
+    const r = await toWebRequest(req, STAFF_BODY);
+    if (!csrfOk(r)) return sendWebResponse(res, json({ error: "json_required" }, 415));
     const out = await adminApi(r, this.env, user, new URL(r.url).pathname.slice(5).split("/").filter(Boolean), ctx);
     if (r.method !== "GET" && out.status < 400 && !r.url.endsWith("/typing")) bus.emit("inbox", { type: "change" });
     await sendWebResponse(res, out);

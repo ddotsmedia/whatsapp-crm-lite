@@ -54,7 +54,7 @@ export async function handleWebhook(req: Request, env: Env, ctx?: ExecutionConte
     const ids = new Set<string>(payload.entry.flatMap((e: any) => (e?.changes ?? []).map((c: any) => String(c?.value?.metadata?.phone_number_id ?? ""))).filter(Boolean));
     for (const id of await allowedIds(env)) ids.delete(id);
     await persist(env, payload, ctx);
-    if (!(env as any).WORKSPACE) for (const w of await otherEnvs()) await als.run(w, async () => { const own = (await allowedIds(w)).filter((id) => ids.delete(id)); if (own.length) await noteHealth(w, "webhook"); if (await persist(w, payload, ctx)) bus.emit("inbox", { type: "message" }); });
+    if (!(env as any).WORKSPACE) for (const w of await otherEnvs()) await als.run(w, async () => { const own = (await allowedIds(w)).filter((id) => ids.delete(id)); if (own.length) await noteHealth(w, "webhook"); if (await persist(w, payload, ctx, own)) bus.emit("inbox", { type: "message" }); });
     if (ids.size) await noteHealth(env, "unknown_number", [...ids].join(", ")); // Meta sends for a number that isn't added here
   } catch (e) {
     console.error("intake persistence failed", (e as Error).message);
@@ -64,8 +64,8 @@ export async function handleWebhook(req: Request, env: Env, ctx?: ExecutionConte
 }
 
 /** Saves every accepted message exactly once (DB unique key) and bumps its conversation, in one transaction per message. */
-export async function persist(env: Env, payload: any, ctx?: ExecutionContext): Promise<number> {
-  const phones = new Set(await allowedIds(env));
+export async function persist(env: Env, payload: any, ctx?: ExecutionContext, only?: string[]): Promise<number> {
+  const phones = new Set(only ?? (await allowedIds(env))); // only: numbers no earlier workspace has claimed
   const wabas = new Set(await allowedWabas(env));
   let saved = 0;
   for (const entry of payload.entry.slice(0, 50)) {

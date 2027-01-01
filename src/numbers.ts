@@ -1,5 +1,6 @@
 import { Env, json, list } from "./env.js";
 import { User } from "./auth.js";
+import { numberTaken } from "./workspaces.js";
 
 /**
  * Multiple WhatsApp numbers. Numbers come from config (ALLOWED_PHONE_NUMBER_IDS + NUMBER_LABELS) and from the
@@ -29,6 +30,7 @@ export const allowedWabas = async (env: Env) => {
 export const tokenFor = async (env: Env, pnid: string) =>
   (await env.DB.prepare("SELECT access_token FROM wa_numbers WHERE phone_number_id = ? AND active = 1").bind(pnid).first<{ access_token: string | null }>())?.access_token || env.WHATSAPP_ACCESS_TOKEN;
 
+const TAKEN = "This number already belongs to another workspace";
 const s = (x: unknown, n = 200) => (x == null || String(x).trim() === "" ? null : String(x).trim().slice(0, n));
 
 export async function numbersApi(req: Request, env: Env, user: User, path: string[]): Promise<Response | null> {
@@ -44,6 +46,7 @@ export async function numbersApi(req: Request, env: Env, user: User, path: strin
   if (M === "POST" && !id) {
     const pnid = String(b.phone_number_id ?? "").replace(/\D/g, "");
     if (pnid.length < 5 || pnid.length > 30) return json({ error: "phone_number_id must be the numeric ID from Meta (WhatsApp Manager › Phone numbers)" }, 400);
+    if (await numberTaken(env, pnid)) return json({ error: TAKEN }, 409);
     await db.prepare(`INSERT INTO wa_numbers (phone_number_id, label, display_phone, waba_id, access_token) VALUES (?, ?, ?, ?, ?)
       ON CONFLICT(phone_number_id) DO UPDATE SET label = excluded.label, display_phone = excluded.display_phone, waba_id = excluded.waba_id,
       access_token = COALESCE(excluded.access_token, wa_numbers.access_token), active = 1`)
@@ -51,6 +54,7 @@ export async function numbersApi(req: Request, env: Env, user: User, path: strin
     return json({ ok: true, id: pnid }, 201);
   }
   if (M === "PATCH" && id) {
+    if (await numberTaken(env, id)) return json({ error: TAKEN }, 409);
     const cur = await db.prepare("SELECT * FROM wa_numbers WHERE phone_number_id = ?").bind(id).first<any>();
     if (!cur) await db.prepare("INSERT INTO wa_numbers (phone_number_id) VALUES (?)").bind(id).run(); // a config number being labelled
     await db.prepare(`UPDATE wa_numbers SET label = COALESCE(?2, label), display_phone = COALESCE(?3, display_phone), waba_id = COALESCE(?4, waba_id),

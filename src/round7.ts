@@ -2,6 +2,7 @@ import { wabaTokens } from "./setup.js";
 import { numbers } from "./numbers.js";
 import { handleCallEvent } from "./calling.js";
 import webpush from "web-push";
+import { assertPublicUrl } from "./net.js";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { Env, json, list } from "./env.js";
 import { User } from "./auth.js";
@@ -16,7 +17,7 @@ const live = (env: Env) => env.SEND_MODE === "live";
 const token = () => crypto.randomUUID().replace(/-/g, "");
 const setting = async (env: Env, key: string) => (await env.DB.prepare("SELECT value FROM settings WHERE key = ?").bind(key).first<{ value: string }>())?.value;
 const putSetting = (env: Env, key: string, value: string) => env.DB.prepare("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(key, value).run();
-const csv = (rows: any[], cols: string[]) => [cols.join(","), ...rows.map((r) => cols.map((c) => `"${String(r[c] ?? "").replace(/"/g, '""')}"`).join(","))].join("\n");
+const csv = (rows: any[], cols: string[]) => [cols.join(","), ...rows.map((r) => cols.map((c) => `"${String(r[c] ?? "").replace(/^(?=[=+\-@\t\r])/, "'").replace(/"/g, '""')}"`).join(","))].join("\n");
 
 // ---------- Cost tracking ----------
 /** Estimated price per delivered template message (USD). Edit on the Costs page to match Meta's current rate card for your markets. */
@@ -52,9 +53,11 @@ async function vapid(env: Env) {
   await putSetting(env, "vapid", JSON.stringify(k));
   return k;
 }
+/** Alerts carry customer names and text, so they stop as soon as an account is disabled or expires. */
+const ACTIVE = "user_id IN (SELECT id FROM admin_users WHERE disabled = 0 AND (expires_at IS NULL OR expires_at > datetime('now')))";
 /** Push alert to one person's devices. */
 export const pushToUser = async (env: Env, userId: number, msg: { title: string; body: string; url: string }) =>
-  pushAll(env, (await env.DB.prepare("SELECT endpoint, sub_json FROM push_subs WHERE user_id = ?").bind(userId).all<any>()).results, msg);
+  pushAll(env, (await env.DB.prepare(`SELECT endpoint, sub_json FROM push_subs WHERE user_id = ? AND ${ACTIVE}`).bind(userId).all<any>()).results, msg);
 /** Sends to each subscription. Dead subscriptions are removed. */
 async function pushAll(env: Env, subs: any[], msg: { title: string; body: string; url: string }) {
   if (!subs.length) return;
@@ -66,7 +69,7 @@ async function pushAll(env: Env, subs: any[], msg: { title: string; body: string
 export async function notifyPush(env: Env, contactId: number, text: string | null) {
   const c = await env.DB.prepare("SELECT name, phone, assigned_to FROM contacts WHERE id = ?").bind(contactId).first<any>();
   if (!c) return;
-  const subs = (await env.DB.prepare("SELECT endpoint, sub_json FROM push_subs WHERE ?1 IS NULL OR user_id = ?1").bind(c.assigned_to ?? null).all<any>()).results;
+  const subs = (await env.DB.prepare(`SELECT endpoint, sub_json FROM push_subs WHERE (?1 IS NULL OR user_id = ?1) AND ${ACTIVE}`).bind(c.assigned_to ?? null).all<any>()).results;
   await pushAll(env, subs, { title: c.name || (c.phone ? "+" + c.phone : "New message"), body: (text ?? "📎 Attachment").slice(0, 140), url: `/admin/#inbox` });
 }
 
@@ -187,6 +190,7 @@ export async function round7Api(req: Request, env: Env, user: User, path: string
     if (M === "GET") return json({ key: (await vapid(env)).publicKey });
     if (M === "POST" && idStr === "subscribe") {
       if (typeof b.endpoint !== "string" || !/^https:\/\//.test(b.endpoint) || !b.keys?.p256dh) return json({ error: "Invalid subscription" }, 400);
+      try { await assertPublicUrl(b.endpoint); } catch { return json({ error: "Invalid subscription" }, 400); }
       await db.prepare("INSERT INTO push_subs (endpoint, user_id, sub_json) VALUES (?, ?, ?) ON CONFLICT(endpoint) DO UPDATE SET user_id = excluded.user_id, sub_json = excluded.sub_json")
         .bind(b.endpoint, user.id, JSON.stringify({ endpoint: b.endpoint, keys: b.keys })).run();
       return json({ ok: true });

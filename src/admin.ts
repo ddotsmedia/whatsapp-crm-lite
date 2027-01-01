@@ -35,6 +35,8 @@ import { kommoApi } from "./kommo.js";
 const CONTACT_FIELDS = ["name", "email", "company", "notes", "stage", "assigned_to", "blocked", "closed", "follow_up_at", "opted_in", "deal_value"] as const;
 
 export async function adminApi(req: Request, env: Env, user: User, path: string[], ctx: ExecutionContext): Promise<Response> {
+  // A temporary login must not be able to outlive its expiry by creating accounts, keys or data feeds.
+  if (user.temp && req.method !== "GET" && ["users", "api-keys", "temp-logins", "workspaces", "connectors"].includes(path[0])) return json({ error: "Temporary logins can't change users, API keys, connectors or workspaces" }, 403);
   const handled = (await accountApi(req, env, user, path)) ?? (await chatApi(req, env, user, path, ctx)) ?? (await setupApi(req, env, user, path)) ?? (await productivityApi(req, env, user, path, ctx)) ?? (await voiceAgentApi(req, env, user, path)) ?? (await catalogApi(req, env, user, path, ctx)) ?? (await scoringApi(req, env, user, path)) ?? (await translateApi(req, env, user, path)) ?? (await callingApi(req, env, user, path)) ?? (await analyticsApi(req, env, user, path)) ?? (await qualifyApi(req, env, user, path, ctx)) ?? (await workspacesApi(req, env, user, path)) ?? (await numbersApi(req, env, user, path)) ?? (await kommoApi(req, env, user, path, ctx)) ?? (await sleekApi(req, env, user, path, ctx)) ?? (await whapiApi(req, env, user, path)) ?? (await watiApi(req, env, user, path, ctx)) ?? (await respondApi(req, env, user, path, ctx)) ?? (await round7Api(req, env, user, path, ctx)) ?? (await jobsApi(req, env, user, path, ctx)) ?? (await workApi(req, env, user, path, ctx)) ?? (await reportsApi(req, env, user, path)) ?? (await growthApi(req, env, user, path)) ?? (await autoApi(req, env, user, path, ctx)) ?? (await integrationsApi(req, env, user, path, ctx)) ?? (await extraApi(req, env, user, path, ctx));
   if (handled) return handled;
   const db = env.DB, M = req.method, isAdmin = user.role === "admin";
@@ -46,7 +48,8 @@ export async function adminApi(req: Request, env: Env, user: User, path: string[
   if (res === "me" && M === "GET") {
     const users = await db.prepare("SELECT id, email, role, disabled, pending, totp_enabled, available, max_open FROM admin_users WHERE expires_at IS NULL OR expires_at > datetime('now') ORDER BY pending DESC, email").all();
     const tags = await db.prepare("SELECT id, name, color FROM tags ORDER BY name").all();
-    return json({ ...user, stages, users: users.results, tags: tags.results, numbers: (await numbers(env)).map(({ id, label }) => ({ id, label })), custom_fields: await customFields(env), sla_minutes: await slaMinutes(env) });
+    const people = isAdmin ? users.results : (users.results as any[]).filter((u) => !u.pending).map(({ totp_enabled: _t, ...u }) => u);
+    return json({ ...user, stages, users: people, tags: tags.results, numbers: (await numbers(env)).map(({ id, label }) => ({ id, label })), custom_fields: await customFields(env), sla_minutes: await slaMinutes(env) });
   }
 
   // ---- Inbox: conversations (one per contact) with search and filters ----

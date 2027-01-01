@@ -52,6 +52,7 @@ async function bootstrap() {
     app.use((req: any, res: any, next: any) => { res.on("finish", () => recordHttp(req.method, req.path, res.statusCode)); next(); });
     const env = app.get(ENV);
     app.use("/metrics", async (req: any, res: any) => {
+      if (!cfg.metricsToken && req.headers["x-forwarded-for"]) return res.status(404).end(); // no token: only for scrapers inside the server
       if (cfg.metricsToken && req.headers.authorization !== `Bearer ${cfg.metricsToken}`) return res.status(401).end();
       res.type("text/plain; version=0.0.4").send(await render(env));
     });

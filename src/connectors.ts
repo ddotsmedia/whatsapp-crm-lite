@@ -6,6 +6,7 @@ import { User } from "./auth.js";
 import { randomToken, sha256 } from "./crypto.js";
 import { sendToContact } from "./send.js";
 import { customFields } from "./engage.js";
+import { assertPublicUrl, safeFetch } from "./net.js";
 
 export const EVENTS = ["message.received", "message.sent", "contact.created", "contact.updated", "job.received", "job.approved", "job.rejected", "deal.created", "deal.stage", "deal.won", "deal.lost", "deal.automation", "booking.created"];
 const enc = new TextEncoder();
@@ -31,8 +32,8 @@ export async function deliverDue(env: Env) {
     try {
       const key = await crypto.subtle.importKey("raw", enc.encode(d.secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
       const sig = [...new Uint8Array(await crypto.subtle.sign("HMAC", key, enc.encode(d.payload)))].map((b) => b.toString(16).padStart(2, "0")).join("");
-      const r = await fetch(d.url, { method: "POST", body: d.payload, signal: AbortSignal.timeout(10000),
-        headers: { "content-type": "application/json", "x-crm-event": d.event, "x-crm-delivery": String(d.id), "x-crm-signature": "sha256=" + sig } });
+      const r = await safeFetch(d.url, { method: "POST", body: d.payload, signal: AbortSignal.timeout(10000),
+        headers: { "content-type": "application/json", "x-crm-event": d.event, "x-crm-delivery": String(d.id), "x-crm-signature": "sha256=" + sig } }, true);
       if (!r.ok) err = `HTTP ${r.status}`;
     } catch (e) { err = (e as Error).message.slice(0, 200); }
     const attempts = d.attempts + 1;
@@ -97,6 +98,7 @@ export async function integrationsApi(req: Request, env: Env, user: User, path: 
     if (M === "POST" && !id) {
       let u: URL; try { u = new URL(b.url); } catch { return json({ error: "Invalid URL" }, 400); }
       if (u.protocol !== "https:" && !["localhost", "127.0.0.1"].includes(u.hostname)) return json({ error: "URL must be https (http allowed only for localhost)" }, 400);
+      try { await assertPublicUrl(u, true); } catch (e) { return json({ error: (e as Error).message }, 400); }
       const events = list(b.events || EVENTS.join(",")).filter((e) => EVENTS.includes(e));
       const secret = randomToken();
       await db.prepare("INSERT INTO connectors (name, url, secret, events) VALUES (?, ?, ?, ?)").bind(String(b.name || u.hostname).slice(0, 80), u.toString(), secret, events.join(",")).run();
@@ -197,8 +199,8 @@ export async function publicApi(req: Request, env: Env, path: string[], ctx: Exe
   return json({ error: "not_found" }, 404);
 }
 
-/** Creates or updates a contact by phone (used by CSV import and the API). */
-export async function upsertContact(env: Env, b: Record<string, any>, by: string, ctx?: ExecutionContext): Promise<{ id: number; created: boolean } | { error: string }> {
+/** Creates or updates a contact by phone. fillOnly (public forms) fills empty fields but never replaces what the team already has. */
+export async function upsertContact(env: Env, b: Record<string, any>, by: string, ctx?: ExecutionContext, fillOnly = false): Promise<{ id: number; created: boolean } | { error: string }> {
   const phone = String(b.phone ?? "").replace(/[^\d]/g, "");
   if (phone.length < 8 || phone.length > 15) return { error: "phone must be 8-15 digits in international format" };
   const nums = await allowedIds(env);
@@ -212,7 +214,8 @@ export async function upsertContact(env: Env, b: Record<string, any>, by: string
   let cid: number;
   if (existing) {
     cid = existing.id;
-    await env.DB.prepare(`UPDATE contacts SET name = COALESCE(?2, name), email = COALESCE(?3, email), company = COALESCE(?4, company),
+    const set = (k: string, n: number) => `${k} = ${fillOnly ? `COALESCE(${k}, ?${n})` : `COALESCE(?${n}, ${k})`}`;
+    await env.DB.prepare(`UPDATE contacts SET ${set("name", 2)}, ${set("email", 3)}, ${set("company", 4)},
       stage = COALESCE(?5, stage), opted_in = COALESCE(?6, opted_in), notes = COALESCE(?7, notes) WHERE id = ?1`)
       .bind(cid, s("name"), s("email"), s("company"), stage, optIn, s("notes", 5000)).run();
   } else {
